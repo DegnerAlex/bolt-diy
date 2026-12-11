@@ -333,8 +333,36 @@ export const getFs = (
     stat: async (path: string) => {
       try {
         const relativePath = pathUtils.relative(webcontainer.workdir, path);
-        const dirPath = pathUtils.dirname(relativePath);
-        const fileName = pathUtils.basename(relativePath);
+
+        // isomorphic-git stats the workdir root itself as `.` (the checkout
+        // walk lstats `dir/.` before its map callback skips the root entry).
+        // WebContainer has no such entry, so a synthetic directory stat is
+        // returned — otherwise cloning fails with "ENOENT ... lstat '.'".
+        if (relativePath === '.' || relativePath === '') {
+          return {
+            isFile: () => false,
+            isDirectory: () => true,
+            isSymbolicLink: () => false,
+            size: 0,
+            mode: 0o040755,
+            mtimeMs: Date.now(),
+            ctimeMs: Date.now(),
+            birthtimeMs: Date.now(),
+            atimeMs: Date.now(),
+            uid: 1000,
+            gid: 1000,
+            dev: 1,
+            ino: 1,
+            nlink: 1,
+            rdev: 0,
+            blksize: 4096,
+            blocks: 0,
+            mtime: new Date(),
+            ctime: new Date(),
+            birthtime: new Date(),
+            atime: new Date(),
+          };
+        }
 
         // Special handling for .git/index file
         if (relativePath === '.git/index') {
@@ -362,6 +390,9 @@ export const getFs = (
             atime: new Date(),
           };
         }
+
+        const dirPath = pathUtils.dirname(relativePath);
+        const fileName = pathUtils.basename(relativePath);
 
         const resp = await webcontainer.fs.readdir(dirPath, { withFileTypes: true });
         const fileInfo = resp.find((x) => x.name === fileName);
