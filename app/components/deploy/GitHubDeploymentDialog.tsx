@@ -13,8 +13,16 @@ const GitHubIcon = () => (
   </svg>
 );
 
-export function GitHubDeploymentDialog({ isOpen, onClose, projectName, files }: DeploymentDialogProps) {
-  const deployment = useDeployment(githubDeploymentService, isOpen, projectName);
+export function GitHubDeploymentDialog({
+  isOpen,
+  onClose,
+  projectName,
+  files,
+  defaultRepoFullName,
+}: DeploymentDialogProps) {
+  const deployment = useDeployment(githubDeploymentService, isOpen, projectName, {
+    defaultRepoFullName,
+  });
 
   const handleDeploy = async () => {
     await deployment.handleDeploy(files);

@@ -67,7 +67,7 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedProvider, setSelectedProvider] = useState<'github' | 'gitlab' | null>(null);
 
-  const handleClone = async (repoUrl: string) => {
+  const handleClone = async (repoUrl: string, branch?: string) => {
     if (!ready) {
       return;
     }
@@ -82,7 +82,7 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
       const isGitlab = /(^|\.)gitlab\./i.test(new URL(repoUrl).hostname);
       const token = isGitlab ? gitlabConnectionState?.token : githubConnectionState?.token;
 
-      const { workdir, data } = await gitClone(repoUrl, { token: token || undefined });
+      const { workdir, data } = await gitClone(repoUrl, { token: token || undefined, branch });
 
       if (importChat) {
         const filePaths = Object.keys(data).filter((filePath) => !ig.ignores(filePath));
@@ -169,7 +169,11 @@ ${escapeBoltTags(file.content)}
           messages.push(commandsMessage);
         }
 
-        await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages);
+        // Remember the git origin so exporting suggests the same repository.
+        await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages, {
+          gitUrl: repoUrl,
+          gitBranch: branch,
+        });
       }
     } catch (error) {
       console.error('Error during import:', error);

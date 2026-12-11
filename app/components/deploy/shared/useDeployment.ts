@@ -7,6 +7,7 @@ export function useDeployment<TRepo extends BaseRepository = BaseRepository>(
   service: DeploymentService<TRepo>,
   isOpen: boolean,
   projectName: string,
+  options?: { defaultRepoFullName?: string },
 ) {
   const [state, setState] = useState<DeploymentState>({
     repoName: '',
@@ -38,12 +39,12 @@ export function useDeployment<TRepo extends BaseRepository = BaseRepository>(
   }, []);
 
   const fetchRepositories = useCallback(
-    async (token: string) => {
+    async (token: string): Promise<TRepo[] | undefined> => {
       if (!token) {
         logStore.logError(`No ${service.getServiceName()} token available`);
         toast.error(`${service.getServiceName()} authentication required`);
 
-        return;
+        return undefined;
       }
 
       try {
@@ -51,10 +52,14 @@ export function useDeployment<TRepo extends BaseRepository = BaseRepository>(
 
         const repos = await service.fetchRepositories(token);
         setRecentRepos(repos);
+
+        return repos;
       } catch (error) {
         console.error(`Failed to fetch ${service.getServiceName()} repositories:`, error);
         logStore.logError(`Failed to fetch ${service.getServiceName()} repositories`, { error });
         toast.error('Failed to fetch recent repositories');
+
+        return undefined;
       } finally {
         updateState({ isFetchingRepos: false });
       }
@@ -74,9 +79,28 @@ export function useDeployment<TRepo extends BaseRepository = BaseRepository>(
       setUser(connection.user);
 
       if (connection.token.trim()) {
-        void fetchRepositories(connection.token);
+        void fetchRepositories(connection.token).then((repos) => {
+          // Suggest the repository the current project came from (its git
+          // origin), when it exists in the connected account.
+          const defaultFullName = options?.defaultRepoFullName;
+
+          if (!defaultFullName) {
+            return;
+          }
+
+          const match = repos?.find(
+            (repo) =>
+              (repo as { full_name?: string }).full_name === defaultFullName ||
+              repo.name === defaultFullName.split('/').pop(),
+          );
+
+          if (match) {
+            updateState({ repoName: match.name, selectedRepo: match });
+          }
+        });
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, projectName, service, fetchRepositories, updateState]);
 
   const handleDeploy = useCallback(
@@ -110,7 +134,11 @@ export function useDeployment<TRepo extends BaseRepository = BaseRepository>(
 
         let repo: TRepo;
 
-        if (existingRepo) {
+        if (state.selectedRepo) {
+          // The user picked an existing repository from the list — update it
+          // instead of looking the name up in the personal namespace.
+          repo = state.selectedRepo as TRepo;
+        } else if (existingRepo) {
           const confirmOverwrite = window.confirm(
             `Repository "${sanitizedName}" already exists. Do you want to update it? This will add or modify files in the repository.`,
           );
@@ -151,7 +179,7 @@ export function useDeployment<TRepo extends BaseRepository = BaseRepository>(
         updateState({ isLoading: false });
       }
     },
-    [service, state.repoName, state.isPrivate, updateState],
+    [service, state.repoName, state.isPrivate, state.selectedRepo, updateState],
   );
 
   return {

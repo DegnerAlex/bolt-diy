@@ -68,17 +68,17 @@ export function useGit() {
   }, []);
 
   const gitClone = useCallback(
-    async (url: string, options: { token?: string } = {}, retryCount = 0) => {
+    async (url: string, options: { token?: string; branch?: string } = {}, retryCount = 0) => {
       if (!webcontainer || !fs || !ready) {
         throw new Error('Webcontainer not initialized. Please try again later.');
       }
 
       fileData.current = {};
 
-      let branch: string | undefined;
+      let branch: string | undefined = options.branch;
       let baseUrl = url;
 
-      if (url.includes('#')) {
+      if (!branch && url.includes('#')) {
         [baseUrl, branch] = url.split('#');
       }
 

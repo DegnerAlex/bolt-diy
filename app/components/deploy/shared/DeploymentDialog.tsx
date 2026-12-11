@@ -177,7 +177,9 @@ export function DeploymentDialog<TRepo extends BaseRepository>({
                     <input
                       type="text"
                       value={state.repoName}
-                      onChange={(e) => onStateChange({ repoName: e.target.value })}
+                      onChange={(e) =>
+                        onStateChange({ repoName: e.target.value, selectedRepo: null })
+                      }
                       placeholder="my-awesome-project"
                       className="w-full px-3 py-2 bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor rounded-lg text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary focus:outline-none focus:ring-2 focus:ring-bolt-elements-focus"
                       required
@@ -225,7 +227,7 @@ export function DeploymentDialog<TRepo extends BaseRepository>({
                             <div
                               key={repo.name}
                               className="p-3 bg-bolt-elements-background-depth-2 rounded-lg hover:bg-bolt-elements-background-depth-3 transition-colors cursor-pointer"
-                              onClick={() => onStateChange({ repoName: repo.name })}
+                              onClick={() => onStateChange({ repoName: repo.name, selectedRepo: repo })}
                             >
                               <div className="flex items-center justify-between">
                                 <span className="text-sm text-bolt-elements-textPrimary font-medium">{repo.name}</span>
