@@ -156,8 +156,6 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
       responseHeaders.set('x-redirected-url', response.url);
     }
 
-    console.log('Response headers:', Object.fromEntries(responseHeaders.entries()));
-
     // Return the response with the target's body stream piped directly
     return new Response(response.body, {
       status: response.status,
