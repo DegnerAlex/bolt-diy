@@ -104,7 +104,10 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
       headers.set('User-Agent', 'git/@isomorphic-git/cors-proxy');
     }
 
-    console.log('Request headers:', Object.fromEntries(headers.entries()));
+    /*
+     * Headers are not logged: they may contain an `Authorization` header with
+     * basic credentials or tokens, which must not end up in the server logs.
+     */
 
     /*
      * `duplex` is required by undici/Node when streaming a request body, but it is

@@ -68,7 +68,7 @@ export function useGit() {
   }, []);
 
   const gitClone = useCallback(
-    async (url: string, retryCount = 0) => {
+    async (url: string, options: { token?: string } = {}, retryCount = 0) => {
       if (!webcontainer || !fs || !ready) {
         throw new Error('Webcontainer not initialized. Please try again later.');
       }
@@ -93,7 +93,16 @@ export function useGit() {
         'User-Agent': 'bolt.diy',
       };
 
-      const auth = lookupSavedPassword(url);
+      // An explicitly provided token (e.g. the GitHub/GitLab connection from
+      // Settings) wins over the saved credentials and disables the interactive
+      // auth prompt. GitHub rejects account passwords since 2021; access
+      // tokens are passed as the password of the technical `x-access-token`
+      // user, which is what `git` itself does for HTTPS.
+      const explicitAuth = options.token
+        ? { username: 'x-access-token', password: options.token }
+        : undefined;
+
+      const auth = explicitAuth ?? lookupSavedPassword(url);
 
       if (auth) {
         headers.Authorization = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
@@ -125,6 +134,11 @@ export function useGit() {
             console.log('Git clone progress:', event);
           },
           onAuth: (baseUrl) => {
+            // Never prompt when an explicit token was provided.
+            if (explicitAuth) {
+              return explicitAuth;
+            }
+
             let auth = lookupSavedPassword(baseUrl);
 
             if (auth) {
@@ -185,7 +199,7 @@ export function useGit() {
 
           // Retry for network errors, up to 3 times
           if (retryCount < 3) {
-            return gitClone(url, retryCount + 1);
+            return gitClone(url, options, retryCount + 1);
           }
 
           throw new Error(

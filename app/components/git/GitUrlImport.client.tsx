@@ -1,5 +1,6 @@
 import { generateId, type UIMessage } from 'ai';
 import ignore from 'ignore';
+import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
@@ -10,6 +11,7 @@ import { LoadingOverlay } from '~/components/ui/LoadingOverlay';
 import { useGit } from '~/lib/hooks/useGit';
 import { useChatHistory } from '~/lib/persistence';
 import { createMessage } from '~/lib/persistence/messageMigration';
+import { githubConnection } from '~/lib/stores/github';
 import { createCommandsMessage, detectProjectCommands, escapeBoltTags } from '~/utils/projectCommands';
 
 const IGNORE_PATTERNS = [
@@ -41,6 +43,7 @@ export function GitUrlImport() {
   const [searchParams] = useSearchParams();
   const { ready: historyReady, importChat } = useChatHistory();
   const { ready: gitReady, gitClone } = useGit();
+  const githubConnectionState = useStore(githubConnection);
   const [imported, setImported] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -53,7 +56,11 @@ export function GitUrlImport() {
       const ig = ignore().add(IGNORE_PATTERNS);
 
       try {
-        const { workdir, data } = await gitClone(repoUrl);
+        // The GitHub connection token (Settings > Connections) authenticates
+        // private repositories without an interactive prompt.
+        const { workdir, data } = await gitClone(repoUrl, {
+          token: githubConnectionState?.token || undefined,
+        });
 
         if (importChat) {
           const filePaths = Object.keys(data).filter((filePath) => !ig.ignores(filePath));

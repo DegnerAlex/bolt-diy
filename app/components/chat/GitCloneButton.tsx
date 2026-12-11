@@ -2,6 +2,7 @@ import type { UIMessage } from 'ai';
 import ignore from 'ignore';
 import GitBranch from 'lucide-react/icons/git-branch';
 import X from 'lucide-react/icons/x';
+import { useStore } from '@nanostores/react';
 import { lazy, Suspense, useState } from 'react';
 import { toast } from 'react-toastify';
 
@@ -10,6 +11,8 @@ import { LoadingOverlay } from '~/components/ui/LoadingOverlay';
 import { useGit } from '~/lib/hooks/useGit';
 import type { IChatMetadata } from '~/lib/persistence/db';
 import { createMessage } from '~/lib/persistence/messageMigration';
+import { githubConnection } from '~/lib/stores/github';
+import { gitlabConnection } from '~/lib/stores/gitlabConnection';
 import { classNames } from '~/utils/classNames';
 import { generateId } from '~/utils/fileUtils';
 import { detectProjectCommands, createCommandsMessage, escapeBoltTags } from '~/utils/projectCommands';
@@ -58,6 +61,8 @@ interface GitCloneButtonProps {
 
 export default function GitCloneButton({ importChat, className }: GitCloneButtonProps) {
   const { ready, gitClone } = useGit();
+  const githubConnectionState = useStore(githubConnection);
+  const gitlabConnectionState = useStore(gitlabConnection);
   const [loading, setLoading] = useState(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedProvider, setSelectedProvider] = useState<'github' | 'gitlab' | null>(null);
@@ -72,7 +77,12 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
     setSelectedProvider(null);
 
     try {
-      const { workdir, data } = await gitClone(repoUrl);
+      // Use the token of the matching connection (Settings > Connections) so
+      // private repositories clone without an interactive prompt.
+      const isGitlab = /(^|\.)gitlab\./i.test(new URL(repoUrl).hostname);
+      const token = isGitlab ? gitlabConnectionState?.token : githubConnectionState?.token;
+
+      const { workdir, data } = await gitClone(repoUrl, { token: token || undefined });
 
       if (importChat) {
         const filePaths = Object.keys(data).filter((filePath) => !ig.ignores(filePath));
