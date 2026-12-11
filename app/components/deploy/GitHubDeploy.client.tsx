@@ -29,12 +29,6 @@ export function useGitHubDeploy() {
     try {
       setIsDeploying(true);
 
-      const artifact = workbenchStore.firstArtifact;
-
-      if (!artifact) {
-        throw new Error('No active project found');
-      }
-
       // Create a deployment artifact for visual feedback
       const deploymentId = `deploy-github-project`;
       workbenchStore.addArtifact({
@@ -48,6 +42,14 @@ export function useGitHubDeploy() {
 
       // Notify that build is starting
       deployArtifact.runner.handleDeployAction('building', 'running', { source: 'github' });
+
+      /*
+       * Projects generated in the chat have an artifact runner that executes
+       * the build. Imported projects (from files, archives or Git) do not,
+       * so the build runs through the deploy artifact's own runner instead
+       * of failing with "No active project found".
+       */
+      const artifact = workbenchStore.firstArtifact ?? deployArtifact;
 
       const actionId = 'build-' + Date.now();
 
@@ -155,7 +157,7 @@ export function useGitHubDeploy() {
       return {
         success: true,
         files: fileContents,
-        projectName: artifact.title || 'bolt-project',
+        projectName: workbenchStore.firstArtifact?.title || 'bolt-project',
       };
     } catch (err) {
       console.error('GitHub deploy error:', err);

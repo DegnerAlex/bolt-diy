@@ -28,12 +28,6 @@ export function useNetlifyDeploy() {
     try {
       setIsDeploying(true);
 
-      const artifact = workbenchStore.firstArtifact;
-
-      if (!artifact) {
-        throw new Error('No active project found');
-      }
-
       // Create a deployment artifact for visual feedback
       const deploymentId = `deploy-artifact`;
       workbenchStore.addArtifact({
@@ -47,6 +41,14 @@ export function useNetlifyDeploy() {
 
       // Notify that build is starting
       deployArtifact.runner.handleDeployAction('building', 'running', { source: 'netlify' });
+
+      /*
+       * Projects generated in the chat have an artifact runner that executes
+       * the build. Imported projects (from files, archives or Git) do not,
+       * so the build runs through the deploy artifact's own runner instead
+       * of failing with "No active project found".
+       */
+      const artifact = workbenchStore.firstArtifact ?? deployArtifact;
 
       // Set up build action
       const actionId = 'build-' + Date.now();
