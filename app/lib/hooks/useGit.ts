@@ -29,6 +29,30 @@ const saveGitAuth = (url: string, auth: GitAuth) => {
   setSecureCookie(`git:${domain}`, JSON.stringify(auth));
 };
 
+/**
+ * WebContainer's fs throws plain errors (e.g. "ENOENT: no such file or
+ * directory, open '/home/project/.git/packed-refs'") without the `code`
+ * property that Node assigns. isomorphic-git only treats a missing file as
+ * an expected condition when `err.code` is a string (`isNotFoundError`),
+ * so the codes are normalized here — otherwise e.g. a fresh clone aborts
+ * while probing `.git/packed-refs`, which legitimately does not exist yet.
+ */
+function normalizeFsError(error: unknown): NodeJS.ErrnoException {
+  const err = error as NodeJS.ErrnoException;
+
+  if (typeof err?.code !== 'string' && typeof err?.message === 'string') {
+    if (/ENOENT|no such file or directory/i.test(err.message)) {
+      err.code = 'ENOENT';
+      err.errno = -2;
+    } else if (/EISDIR|illegal operation on a directory|is a directory/i.test(err.message)) {
+      err.code = 'EISDIR';
+      err.errno = -21;
+    }
+  }
+
+  return err;
+}
+
 export function useGit() {
   const [ready, setReady] = useState(false);
   const [webcontainer, setWebcontainer] = useState<WebContainer>();
@@ -201,7 +225,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     writeFile: async (path: string, data: any, options: any = {}) => {
@@ -230,7 +254,7 @@ const getFs = (
           return result;
         }
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     mkdir: async (path: string, options: any) => {
@@ -243,7 +267,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     readdir: async (path: string, options: any) => {
@@ -254,7 +278,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     rm: async (path: string, options: any) => {
@@ -265,7 +289,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     rmdir: async (path: string, options: any) => {
@@ -276,7 +300,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     unlink: async (path: string) => {
@@ -285,7 +309,7 @@ const getFs = (
       try {
         return await webcontainer.fs.rm(relativePath, { recursive: false });
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     stat: async (path: string) => {
