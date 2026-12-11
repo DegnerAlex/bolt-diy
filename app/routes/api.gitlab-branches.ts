@@ -1,3 +1,4 @@
+import { getApiKeysFromCookie } from '~/lib/api/cookies';
 import { withSecurity } from '~/lib/security';
 
 interface GitLabBranch {
@@ -22,7 +23,22 @@ interface BranchInfo {
 async function gitlabBranchesLoader({ request }: { request: Request }) {
   try {
     const body: any = await request.json();
-    const { token, gitlabUrl = 'https://gitlab.com', projectId } = body;
+    const { gitlabUrl = 'https://gitlab.com', projectId } = body;
+    let { token } = body;
+
+    // The client sends the connection token, but users may have provided the
+    // token as an API key instead — fall back to the apiKeys cookie and the
+    // environment before rejecting the request.
+    if (!token) {
+      const apiKeys = getApiKeysFromCookie(request.headers.get('Cookie'));
+
+      token =
+        apiKeys.GITLAB_API_KEY ||
+        apiKeys.VITE_GITLAB_ACCESS_TOKEN ||
+        process.env.GITLAB_API_KEY ||
+        process.env.VITE_GITLAB_ACCESS_TOKEN ||
+        '';
+    }
 
     if (!token) {
       return Response.json({ error: 'GitLab token is required' }, { status: 400 });
