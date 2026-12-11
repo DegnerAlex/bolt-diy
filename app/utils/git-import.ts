@@ -32,11 +32,11 @@ export const IGNORE_PATTERNS = [
   '**/*lock.yaml',
 ];
 
-/** Per-file size limit for embedded files. */
-export const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2MB
+/** Per-file size limit applied when the caller does not override it. */
+export const DEFAULT_MAX_FILE_SIZE = 2 * 1024 * 1024; // 2MB
 
-/** Total size limit for all embedded files of one import. */
-export const MAX_TOTAL_SIZE = 10 * 1024 * 1024; // 10MB
+/** Total size limit applied when the caller does not override it. */
+export const DEFAULT_MAX_TOTAL_SIZE = 10 * 1024 * 1024; // 10MB
 
 /** Text formats that are embedded as-is. */
 const TEXT_FILE_EXTENSIONS = /\.(txt|md|astro|mjs|js|jsx|ts|tsx|json|html|css|scss|less|yml|yaml|xml|svg|vue|svelte)$/i;
@@ -61,9 +61,18 @@ export interface ImportableFilesResult {
 /** Splits the raw clone output into text files and base64-encoded assets. */
 export function buildImportFiles(
   data: Record<string, { data: any; encoding?: string }>,
-  options: { importBinaries?: boolean } = {},
+  options: {
+    importBinaries?: boolean;
+    limitsEnabled?: boolean;
+    maxFileSize?: number;
+    maxTotalSize?: number;
+  } = {},
 ): ImportableFilesResult {
   const importBinaries = options.importBinaries ?? true;
+  // Size limits are opt-in (off by default).
+  const limitsEnabled = options.limitsEnabled ?? false;
+  const maxFileSize = options.maxFileSize ?? DEFAULT_MAX_FILE_SIZE;
+  const maxTotalSize = options.maxTotalSize ?? DEFAULT_MAX_TOTAL_SIZE;
   const ig = ignore().add(IGNORE_PATTERNS);
   const textDecoder = new TextDecoder('utf-8');
 
@@ -89,12 +98,12 @@ export function buildImportFiles(
 
       const size = content.byteLength;
 
-      if (size > MAX_FILE_SIZE) {
+      if (limitsEnabled && size > maxFileSize) {
         skipped.push(`${filePath} (too large: ${Math.round(size / 1024)}KB)`);
         continue;
       }
 
-      if (totalSize + size > MAX_TOTAL_SIZE) {
+      if (limitsEnabled && totalSize + size > maxTotalSize) {
         skipped.push(`${filePath} (would exceed total size limit)`);
         continue;
       }
@@ -118,12 +127,12 @@ export function buildImportFiles(
 
     const fileSize = new TextEncoder().encode(textContent).length;
 
-    if (fileSize > MAX_FILE_SIZE) {
+    if (limitsEnabled && fileSize > maxFileSize) {
       skipped.push(`${filePath} (too large: ${Math.round(fileSize / 1024)}KB)`);
       continue;
     }
 
-    if (totalSize + fileSize > MAX_TOTAL_SIZE) {
+    if (limitsEnabled && totalSize + fileSize > maxTotalSize) {
       skipped.push(`${filePath} (would exceed total size limit)`);
       continue;
     }
