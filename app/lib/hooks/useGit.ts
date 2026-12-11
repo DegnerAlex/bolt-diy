@@ -211,7 +211,11 @@ export function useGit() {
   return { ready, gitClone };
 }
 
-const getFs = (
+/**
+ * Builds the PromiseFsClient that bridges isomorphic-git to WebContainer's
+ * fs. Exported for testing (see `useGit.fsAdapter.spec.ts`).
+ */
+export const getFs = (
   webcontainer: WebContainer,
   record: MutableRefObject<Record<string, { data: any; encoding?: string }>>,
 ) => ({
