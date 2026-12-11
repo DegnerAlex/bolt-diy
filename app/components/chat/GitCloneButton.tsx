@@ -11,6 +11,7 @@ import { useGit } from '~/lib/hooks/useGit';
 import type { IChatMetadata } from '~/lib/persistence/db';
 import { createMessage } from '~/lib/persistence/messageMigration';
 import { githubConnection } from '~/lib/stores/github';
+import { gitImportSettings } from '~/lib/stores/gitImportSettings';
 import { gitlabConnection } from '~/lib/stores/gitlabConnection';
 import { classNames } from '~/utils/classNames';
 import { generateId } from '~/utils/fileUtils';
@@ -38,6 +39,7 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
   const { ready, gitClone } = useGit();
   const githubConnectionState = useStore(githubConnection);
   const gitlabConnectionState = useStore(gitlabConnection);
+  const importSettings = useStore(gitImportSettings);
   const [loading, setLoading] = useState(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedProvider, setSelectedProvider] = useState<'github' | 'gitlab' | null>(null);
@@ -60,7 +62,9 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
       const { workdir, data } = await gitClone(repoUrl, { token: token || undefined, branch });
 
       if (importChat) {
-        const { files: fileContents, skipped: skippedFiles } = buildImportFiles(data);
+        const { files: fileContents, skipped: skippedFiles } = buildImportFiles(data, {
+          importBinaries: importSettings.importBinaries,
+        });
 
         const commands = await detectProjectCommands(
           fileContents.filter((file) => !file.binary).map(({ path, content }) => ({ path, content })),

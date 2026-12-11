@@ -6,6 +6,7 @@ import { ServiceConnectionCard } from '~/components/@settings/shared/ServiceConn
 import { ServiceResourceList } from '~/components/@settings/shared/ServiceResourceList';
 import { ServiceStatsPanel } from '~/components/@settings/shared/ServiceStatsPanel';
 import { Button } from '~/components/ui/Button';
+import { Switch } from '~/components/ui/Switch';
 import { useConnectionTest } from '~/lib/hooks/useConnectionTest';
 import {
   githubConnection,
@@ -15,6 +16,7 @@ import {
   isFetchingStats,
   fetchGitHubStatsViaAPI,
 } from '~/lib/stores/github';
+import { gitImportSettings, updateGitImportSettings } from '~/lib/stores/gitImportSettings';
 import type { GitHubRepoInfo } from '~/types/GitHub';
 
 // GitHub logo SVG component
@@ -39,6 +41,7 @@ function requestGitHubUser(token: string) {
 
 export default function GitHubTab() {
   const connection = useStore(githubConnection);
+  const importSettings = useStore(gitImportSettings);
   const isConnecting = useStore(githubConnecting);
   const isLoadingStats = useStore(isFetchingStats);
 
@@ -225,6 +228,26 @@ export default function GitHubTab() {
       <p className="text-sm text-bolt-elements-textSecondary">
         Connect your GitHub account to access repositories and manage your projects directly from bolt.diy
       </p>
+
+      {/* Import Settings */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="flex items-center justify-between p-4 bg-bolt-elements-background-depth-2 rounded-lg border border-bolt-elements-borderColor"
+      >
+        <div className="pr-4">
+          <p className="text-sm font-medium text-bolt-elements-textPrimary">Import binary files</p>
+          <p className="text-xs text-bolt-elements-textSecondary">
+            Include images and fonts from cloned repositories in the imported project (embedded as base64). When
+            disabled, binary files are skipped and only text files are imported.
+          </p>
+        </div>
+        <Switch
+          checked={importSettings.importBinaries}
+          onCheckedChange={(value) => updateGitImportSettings({ importBinaries: value })}
+          aria-label="Import binary files"
+        />
+      </motion.div>
 
       {/* Connection Card */}
       <ServiceConnectionCard

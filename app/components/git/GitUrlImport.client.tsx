@@ -11,6 +11,7 @@ import { useGit } from '~/lib/hooks/useGit';
 import { useChatHistory } from '~/lib/persistence';
 import { createMessage } from '~/lib/persistence/messageMigration';
 import { githubConnection } from '~/lib/stores/github';
+import { gitImportSettings } from '~/lib/stores/gitImportSettings';
 import { createCommandsMessage, detectProjectCommands, escapeBoltTags } from '~/utils/projectCommands';
 import { buildImportFiles } from '~/utils/git-import';
 
@@ -20,6 +21,7 @@ export function GitUrlImport() {
   const { ready: historyReady, importChat } = useChatHistory();
   const { ready: gitReady, gitClone } = useGit();
   const githubConnectionState = useStore(githubConnection);
+  const importSettings = useStore(gitImportSettings);
   const [imported, setImported] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -37,7 +39,9 @@ export function GitUrlImport() {
         });
 
         if (importChat) {
-          const { files: fileContents } = buildImportFiles(data);
+          const { files: fileContents } = buildImportFiles(data, {
+            importBinaries: importSettings.importBinaries,
+          });
 
           const commands = await detectProjectCommands(fileContents);
           const commandsMessage = createCommandsMessage(commands);

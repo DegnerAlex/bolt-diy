@@ -59,7 +59,11 @@ export interface ImportableFilesResult {
 }
 
 /** Splits the raw clone output into text files and base64-encoded assets. */
-export function buildImportFiles(data: Record<string, { data: any; encoding?: string }>): ImportableFilesResult {
+export function buildImportFiles(
+  data: Record<string, { data: any; encoding?: string }>,
+  options: { importBinaries?: boolean } = {},
+): ImportableFilesResult {
+  const importBinaries = options.importBinaries ?? true;
   const ig = ignore().add(IGNORE_PATTERNS);
   const textDecoder = new TextDecoder('utf-8');
 
@@ -75,9 +79,10 @@ export function buildImportFiles(data: Record<string, { data: any; encoding?: st
     const { data: content, encoding } = data[filePath];
 
     if (content instanceof Uint8Array && !TEXT_FILE_EXTENSIONS.test(filePath)) {
-      // Binary content: import known asset formats as base64 file actions,
-      // skip everything else (build artifacts, unknown binaries, ...).
-      if (!BINARY_ASSET_EXTENSIONS.test(filePath)) {
+      // Binary content: import known asset formats as base64 file actions
+      // (unless binary import is disabled in the settings), skip everything
+      // else (build artifacts, unknown binaries, ...).
+      if (!importBinaries || !BINARY_ASSET_EXTENSIONS.test(filePath)) {
         skipped.push(filePath);
         continue;
       }
