@@ -395,7 +395,14 @@ export class ActionRunner {
     }
 
     try {
-      await webcontainer.fs.writeFile(relativePath, action.content);
+      // Base64-encoded binary files (git imports) are written as raw bytes;
+      // everything else is written as text. Whitespace is stripped first —
+      // the parser appends a trailing newline to file contents.
+      const fileContent = action.binary
+        ? new Uint8Array(Buffer.from(action.content.replace(/\s+/g, ''), 'base64'))
+        : action.content;
+
+      await webcontainer.fs.writeFile(relativePath, fileContent);
       logger.debug(`File written ${relativePath}`);
     } catch (error) {
       logger.error('Failed to write file\n\n', error);

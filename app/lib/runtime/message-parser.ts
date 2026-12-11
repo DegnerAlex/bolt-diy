@@ -354,6 +354,13 @@ export class StreamingMessageParser {
       }
 
       (actionAttributes as FileAction).filePath = filePath;
+
+      // Base64-encoded binary files (git imports of images/fonts): the
+      // action runner decodes them before writing. The flag is only set when
+      // present, so existing action shapes stay unchanged.
+      if (extractAttribute(actionTag, 'binary') === 'base64') {
+        (actionAttributes as FileAction).binary = true;
+      }
     } else if (!['shell', 'start'].includes(actionType)) {
       logger.warn(`Unknown action type '${actionType}'`);
     }

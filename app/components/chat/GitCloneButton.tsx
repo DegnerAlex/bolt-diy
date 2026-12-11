@@ -1,5 +1,4 @@
 import type { UIMessage } from 'ai';
-import ignore from 'ignore';
 import GitBranch from 'lucide-react/icons/git-branch';
 import X from 'lucide-react/icons/x';
 import { useStore } from '@nanostores/react';
@@ -16,6 +15,7 @@ import { gitlabConnection } from '~/lib/stores/gitlabConnection';
 import { classNames } from '~/utils/classNames';
 import { generateId } from '~/utils/fileUtils';
 import { detectProjectCommands, createCommandsMessage, escapeBoltTags } from '~/utils/projectCommands';
+import { buildImportFiles } from '~/utils/git-import';
 
 const GitHubRepositorySelector = lazy(() =>
   import('~/components/@settings/tabs/github/components/GitHubRepositorySelector').then((module) => ({
@@ -28,31 +28,6 @@ const GitLabRepositorySelector = lazy(() =>
   })),
 );
 
-const IGNORE_PATTERNS = [
-  'node_modules/**',
-  '.git/**',
-  '.github/**',
-  '.vscode/**',
-  'dist/**',
-  'build/**',
-  '.next/**',
-  'coverage/**',
-  '.cache/**',
-  '.idea/**',
-  '**/*.log',
-  '**/.DS_Store',
-  '**/npm-debug.log*',
-  '**/yarn-debug.log*',
-  '**/yarn-error.log*',
-
-  // Include this so npm install runs much faster '**/*lock.json',
-  '**/*lock.yaml',
-];
-
-const ig = ignore().add(IGNORE_PATTERNS);
-
-const MAX_FILE_SIZE = 100 * 1024; // 100KB limit per file
-const MAX_TOTAL_SIZE = 500 * 1024; // 500KB total limit
 
 interface GitCloneButtonProps {
   className?: string;
@@ -85,59 +60,11 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
       const { workdir, data } = await gitClone(repoUrl, { token: token || undefined, branch });
 
       if (importChat) {
-        const filePaths = Object.keys(data).filter((filePath) => !ig.ignores(filePath));
-        const textDecoder = new TextDecoder('utf-8');
+        const { files: fileContents, skipped: skippedFiles } = buildImportFiles(data);
 
-        let totalSize = 0;
-
-        const skippedFiles: string[] = [];
-        const fileContents = [];
-
-        for (const filePath of filePaths) {
-          const { data: content, encoding } = data[filePath];
-
-          // Skip binary files
-          if (
-            content instanceof Uint8Array &&
-            !filePath.match(/\.(txt|md|astro|mjs|js|jsx|ts|tsx|json|html|css|scss|less|yml|yaml|xml|svg|vue|svelte)$/i)
-          ) {
-            skippedFiles.push(filePath);
-            continue;
-          }
-
-          try {
-            const textContent =
-              encoding === 'utf8' ? content : content instanceof Uint8Array ? textDecoder.decode(content) : '';
-
-            if (!textContent) {
-              continue;
-            }
-
-            // Check file size
-            const fileSize = new TextEncoder().encode(textContent).length;
-
-            if (fileSize > MAX_FILE_SIZE) {
-              skippedFiles.push(`${filePath} (too large: ${Math.round(fileSize / 1024)}KB)`);
-              continue;
-            }
-
-            // Check total size
-            if (totalSize + fileSize > MAX_TOTAL_SIZE) {
-              skippedFiles.push(`${filePath} (would exceed total size limit)`);
-              continue;
-            }
-
-            totalSize += fileSize;
-            fileContents.push({
-              path: filePath,
-              content: textContent,
-            });
-          } catch (e: any) {
-            skippedFiles.push(`${filePath} (error: ${e.message})`);
-          }
-        }
-
-        const commands = await detectProjectCommands(fileContents);
+        const commands = await detectProjectCommands(
+          fileContents.filter((file) => !file.binary).map(({ path, content }) => ({ path, content })),
+        );
         const commandsMessage = createCommandsMessage(commands);
 
         const filesMessage = createMessage({
@@ -155,8 +82,8 @@ ${skippedFiles.map((f) => `- ${f}`).join('\n')}`
 ${fileContents
   .map(
     (file) =>
-      `<boltAction type="file" filePath="${file.path}">
-${escapeBoltTags(file.content)}
+      `<boltAction type="file" filePath="${file.path}"${file.binary ? ' binary="base64"' : ''}>
+${file.binary ? file.content : escapeBoltTags(file.content)}
 </boltAction>`,
   )
   .join('\n')}

@@ -870,20 +870,30 @@ export class WorkbenchStore {
        * in the file tree and editor.
        */
       if (!this.#filesStore.getFile(fullPath)) {
-        await this.#filesStore.createFile(fullPath, data.action.content);
+        // Binary actions carry base64 content — register the decoded bytes
+        // so the file is stored with `isBinary: true`. Whitespace is stripped
+        // first: the parser appends a trailing newline to file contents.
+        const fileContent =
+          'binary' in data.action && data.action.binary
+            ? new Uint8Array(Buffer.from(data.action.content.replace(/\s+/g, ''), 'base64'))
+            : data.action.content;
+
+        await this.#filesStore.createFile(fullPath, fileContent);
 
         if (generation !== this.#actionGeneration) {
           return;
         }
       }
 
-      this.#editorStore.updateFile(fullPath, data.action.content);
+      if (!('binary' in data.action && data.action.binary)) {
+        this.#editorStore.updateFile(fullPath, data.action.content);
 
-      if (!isStreaming && data.action.content) {
-        await this.saveFile(fullPath);
+        if (!isStreaming && data.action.content) {
+          await this.saveFile(fullPath);
 
-        if (generation !== this.#actionGeneration) {
-          return;
+          if (generation !== this.#actionGeneration) {
+            return;
+          }
         }
       }
 
