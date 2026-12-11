@@ -52,6 +52,8 @@ export default function GitHubTab() {
     25 * 1024 * 1024,
     50 * 1024 * 1024,
     100 * 1024 * 1024,
+    250 * 1024 * 1024,
+    500 * 1024 * 1024,
   ];
 
   const formatSize = (bytes: number) => (bytes >= 1024 * 1024 ? `${bytes / (1024 * 1024)} MB` : `${bytes / 1024} KB`);
