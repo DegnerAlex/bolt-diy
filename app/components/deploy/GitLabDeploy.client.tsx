@@ -1,7 +1,11 @@
 import { useStore } from '@nanostores/react';
 import { useState } from 'react';
 import { toast } from 'react-toastify';
-import { formatBuildFailureOutput, resolveDeployConnection } from './deployUtils';
+import {
+  formatBuildFailureOutput,
+  resolveDeployConnection,
+  ensureDeployConnection,
+} from './deployUtils';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { ActionCallbackData } from '~/lib/runtime/message-parser';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -14,8 +18,8 @@ export function useGitLabDeploy() {
 
   const handleGitLabDeploy = async () => {
     // The connection may be server-side (token kept in the apiKeys cookie);
-    // resolveDeployConnection fills the token in from the cookie if needed.
-    const connection = resolveDeployConnection('gitlab');
+    // ensureDeployConnection fills the token in from the cookie if needed.
+    const connection = await ensureDeployConnection('gitlab');
 
     if (!connection?.token || !connection?.user) {
       toast.error('Please connect your GitLab account in Settings > Connections first');

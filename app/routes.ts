@@ -27,6 +27,7 @@ export default [
   { file: 'routes/api.export-api-keys.ts', path: '/api/export-api-keys' },
   { file: 'routes/api.git-info.ts', path: '/api/git-info' },
   { file: 'routes/api.git-proxy.$.ts', path: '/api/git-proxy/*' },
+  { file: 'routes/api.github-deploy-token.ts', path: '/api/github-deploy-token' },
   { file: 'routes/api.github-branches.ts', path: '/api/github-branches' },
   { file: 'routes/api.github-stats.ts', path: '/api/github-stats' },
   { file: 'routes/api.github-template.ts', path: '/api/github-template' },

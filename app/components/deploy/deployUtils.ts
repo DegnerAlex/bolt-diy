@@ -51,3 +51,41 @@ export function resolveDeployConnection(provider: 'github' | 'gitlab') {
 
   return updated;
 }
+
+/**
+ * Async variant of {@link resolveDeployConnection} that also asks the server
+ * for a token when the connection was auto-initialized from the server
+ * environment (localStorage keeps `token: ''` and the apiKeys cookie has no
+ * entry). See `/api/github-deploy-token`.
+ */
+export async function ensureDeployConnection(provider: 'github' | 'gitlab') {
+  const resolved = resolveDeployConnection(provider);
+
+  if (resolved?.token || provider !== 'github') {
+    return resolved;
+  }
+
+  try {
+    const response = await fetch('/api/github-deploy-token');
+
+    if (!response.ok) {
+      return resolved;
+    }
+
+    const data = (await response.json()) as { token?: string };
+
+    if (!data.token) {
+      return resolved;
+    }
+
+    const updated = {
+      ...(resolved ?? { metadata: { tokenType: 'classic' } }),
+      token: data.token,
+    };
+    setLocalStorage(`${provider}_connection`, updated);
+
+    return updated;
+  } catch {
+    return resolved;
+  }
+}
