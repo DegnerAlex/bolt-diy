@@ -1,0 +1,175 @@
+import type { LanguageModel } from 'ai';
+import { getCatalogModels } from '~/lib/.server/llm/models-catalog';
+import { BaseProvider, getOpenAILikeModel } from '~/lib/modules/llm/base-provider';
+import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
+import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { IProviderSetting } from '~/types/model';
+import { logger } from '~/utils/logger';
+
+interface OpenAIModelsResponse {
+  data: Array<{ id: string }>;
+}
+
+/**
+ * DigitalOcean GenAI inference platform (OpenAI-compatible).
+ *
+ * OpenCode-style model resolution, in priority order:
+ * 1. models.dev catalog (the same source OpenCode uses) — models, context and
+ *    completion limits, refreshed daily;
+ * 2. the platform's own OpenAI-compatible /models endpoint;
+ * 3. DIGITALOCEAN_API_MODELS offline fallback (`model:limit;model:limit`).
+ *
+ * The API key is accepted under either name: DIGITALOCEAN_API_KEY (bolt's
+ * convention) or DIGITALOCEAN_ACCESS_TOKEN (models.dev / OpenCode convention).
+ */
+export default class DigitalOceanProvider extends BaseProvider {
+  constructor() {
+    super(PROVIDER_METADATA.DigitalOcean);
+  }
+
+  private _resolveApiKey(
+    apiKeys?: Record<string, string>,
+    settings?: IProviderSetting,
+    serverEnv: Record<string, string> = {},
+  ) {
+    return (
+      apiKeys?.[this.name] ||
+      serverEnv.DIGITALOCEAN_API_KEY ||
+      serverEnv.DIGITALOCEAN_ACCESS_TOKEN ||
+      process?.env?.DIGITALOCEAN_API_KEY ||
+      process?.env?.DIGITALOCEAN_ACCESS_TOKEN
+    );
+  }
+
+  async getDynamicModels(
+    apiKeys?: Record<string, string>,
+    settings?: IProviderSetting,
+    serverEnv: Record<string, string> = {},
+  ): Promise<ModelInfo[]> {
+    // 1. models.dev catalog — same source of truth as OpenCode
+    const catalogModels = await getCatalogModels('digitalocean');
+
+    if (catalogModels?.length) {
+      return catalogModels;
+    }
+
+    const baseUrl =
+      serverEnv.DIGITALOCEAN_API_BASE_URL ||
+      settings?.DIGITALOCEAN_API_BASE_URL ||
+      process?.env?.DIGITALOCEAN_API_BASE_URL;
+
+    const apiKey = this._resolveApiKey(apiKeys, settings, serverEnv);
+
+    // 2. the platform's own OpenAI-compatible /models endpoint
+    if (baseUrl && apiKey) {
+      try {
+        const response = await fetch(`${baseUrl}/models`, {
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+          },
+          signal: this.createTimeoutSignal(),
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const res = (await response.json()) as OpenAIModelsResponse;
+
+        return res.data
+          .filter((model) => typeof model?.id === 'string' && !model.id.startsWith('all-'))
+          .map((model) => ({
+            name: model.id,
+            label: model.id,
+            provider: this.name,
+            maxTokenAllowed: 8000,
+          }));
+      } catch (error) {
+        logger.info(`${this.name}: Could not fetch /models endpoint, checking fallback env`, error);
+      }
+    }
+
+    // 3. offline env fallback — works without an endpoint at all
+    const modelsEnv = serverEnv.DIGITALOCEAN_API_MODELS || settings?.DIGITALOCEAN_API_MODELS;
+
+    if (modelsEnv) {
+      logger.info(`${this.name}: Using DIGITALOCEAN_API_MODELS fallback`);
+
+      return this._parseModelsFromEnv(modelsEnv);
+    }
+
+    return [];
+  }
+
+  /**
+   * Parse DIGITALOCEAN_API_MODELS — `model:limit;model:limit` where limit is
+   * the completion budget in tokens.
+   */
+  private _parseModelsFromEnv(modelsEnv: string): ModelInfo[] {
+    if (!modelsEnv) {
+      return [];
+    }
+
+    try {
+      const models: ModelInfo[] = [];
+
+      for (const entry of modelsEnv.split(';')) {
+        const trimmedEntry = entry.trim();
+
+        if (!trimmedEntry) {
+          continue;
+        }
+
+        const [modelPath, limitStr] = trimmedEntry.split(':');
+
+        if (!modelPath) {
+          continue;
+        }
+
+        const limit = limitStr ? parseInt(limitStr.trim(), 10) : 8000;
+        const modelName = modelPath.trim();
+
+        if (!Number.isFinite(limit) || limit <= 0) {
+          continue;
+        }
+
+        models.push({
+          name: modelName,
+          label: modelName,
+          provider: this.name,
+          maxTokenAllowed: limit,
+          maxCompletionTokens: limit,
+        });
+      }
+
+      logger.info(`${this.name}: Parsed ${models.length} models from env`);
+
+      return models;
+    } catch (error) {
+      logger.error(`${this.name}: Error parsing DIGITALOCEAN_API_MODELS:`, error);
+      return [];
+    }
+  }
+
+  getModelInstance(options: {
+    model: string;
+    serverEnv: Env;
+    apiKeys?: Record<string, string>;
+    providerSettings?: Record<string, IProviderSetting>;
+  }): LanguageModel {
+    const { model, serverEnv, apiKeys, providerSettings } = options;
+    const envRecord = this.convertEnvToRecord(serverEnv);
+    const apiKey = this._resolveApiKey(apiKeys, providerSettings?.[this.name], envRecord);
+
+    const baseUrl =
+      envRecord.DIGITALOCEAN_API_BASE_URL ||
+      providerSettings?.[this.name]?.DIGITALOCEAN_API_BASE_URL ||
+      process?.env?.DIGITALOCEAN_API_BASE_URL;
+
+    if (!baseUrl || !apiKey) {
+      throw new Error(`Missing configuration for ${this.name} provider`);
+    }
+
+    return getOpenAILikeModel(baseUrl, apiKey, model);
+  }
+}

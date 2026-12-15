@@ -18,6 +18,8 @@ export interface IProviderSetting {
   enabled?: boolean;
   baseUrl?: string;
   OPENAI_LIKE_API_MODELS?: string;
+  DIGITALOCEAN_API_MODELS?: string;
+  DIGITALOCEAN_API_BASE_URL?: string;
 }
 
 export type IProviderConfig = ProviderInfo & {

@@ -48,6 +48,7 @@ const PROVIDER_ID_MAP: Record<string, string> = {
   Hyperbolic: 'hyperbolic',
   Moonshot: 'moonshotai',
   ZAI: 'zhipuai',
+  DigitalOcean: 'digitalocean',
   Github: 'github-copilot',
   AmazonBedrock: 'amazon-bedrock',
 };
