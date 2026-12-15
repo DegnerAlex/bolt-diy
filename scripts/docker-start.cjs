@@ -49,7 +49,10 @@ function injectIntoWranglerConfig() {
 
     config.vars = { ...(config.vars ?? {}), ...runtimeVars };
     fs.writeFileSync(wranglerConfigPath, JSON.stringify(config, null, 2));
-    console.log(`[docker-start] Injected runtime env into ${path.relative(process.cwd(), wranglerConfigPath)}:`, Object.keys(runtimeVars).join(', '));
+    console.log(
+      `[docker-start] Injected runtime env into ${path.relative(process.cwd(), wranglerConfigPath)}:`,
+      Object.keys(runtimeVars).join(', '),
+    );
   } catch (error) {
     /*
      * Fall through: the gate still reads the build-time baked value, and an
@@ -75,7 +78,10 @@ function injectIntoDevVars() {
     });
 
     fs.writeFileSync(devVarsPath, `${lines.join('\n')}\n`);
-    console.log(`[docker-start] Injected runtime env into ${path.relative(process.cwd(), devVarsPath)}:`, names.join(', '));
+    console.log(
+      `[docker-start] Injected runtime env into ${path.relative(process.cwd(), devVarsPath)}:`,
+      names.join(', '),
+    );
   } catch (error) {
     console.error(`[docker-start] Could not update ${path.basename(devVarsPath)} (${error.message}); continuing.`);
   }
