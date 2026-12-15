@@ -97,6 +97,10 @@ export default class OpenAILikeProvider extends BaseProvider {
         const limit = limitStr ? parseInt(limitStr.trim(), 10) : 8000;
         const modelName = modelPath.trim();
 
+        if (!Number.isFinite(limit) || limit <= 0) {
+          continue;
+        }
+
         // Generate a readable label from the model path
         const label = this._generateModelLabel(modelName);
 
@@ -105,6 +109,16 @@ export default class OpenAILikeProvider extends BaseProvider {
           label,
           provider: this.name,
           maxTokenAllowed: limit,
+
+          /*
+           * The `:limit` in the env var is the model's completion budget. It
+           * must also land in `maxCompletionTokens`: without it
+           * `getCompletionTokenLimit` falls back to the provider default
+           * (8192), which a reasoning model can exhaust before emitting the
+           * tool call the agent loop requires — "The model reached its output
+           * limit before completing a required tool call".
+           */
+          maxCompletionTokens: limit,
         });
       }
 
