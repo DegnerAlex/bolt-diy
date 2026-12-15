@@ -1,23 +1,26 @@
 /*
- * Docker production entry: inject runtime env into the built Worker config,
- * then start the preview server.
+ * Docker production entry: inject the container environment into the built
+ * Worker config, then start the preview server.
  *
  * The production container serves the app with `vite preview`, which runs the
  * built worker inside workerd. That worker receives **no** container
  * environment: the only bindings it sees are the `vars` of the generated
- * `build/server/wrangler.json` and the secrets of the generated
- * `build/server/.dev.vars` (both build artifacts, never committed). To make
- * the access gate configurable at container runtime, this script writes the
- * relevant variables into both files before the server starts:
+ * `build/server/wrangler.json`. The generated `.dev.vars` — where the build
+ * stores secrets taken from the project `.env` — is NOT applied at preview
+ * time, despite the plugin's "Using secrets defined in ..." log line.
  *
- *   docker run -e ACCESS_PASSWORD=... -e DISABLE_AUTH=false ...
+ * Without injection the worker has no provider keys at all: every model
+ * request fails with a generic "provider request failed" (or a 401 from the
+ * default provider), regardless of the model selected in the UI.
  *
- * `.dev.vars` secrets take precedence over `vars`, so both files must carry
- * the runtime values — otherwise a password baked into the image at build
- * time would override `-e ACCESS_PASSWORD=...`.
+ * So this script copies the container environment — which docker-compose's
+ * `env_file` / `docker run -e` populate from `.env` / `.env.local` — into the
+ * wrangler `vars`, then starts the server:
  *
- * Precedence in app/lib/.server/auth.ts: runtime bindings (this file) win
- * over the value baked at build time (vite.config.ts `ssr-auth-define`).
+ *   docker run -e OPENAI_API_KEY=... -e ACCESS_PASSWORD=... ...
+ *
+ * Values passed at `docker run` time always win over anything baked into the
+ * image at build time.
  */
 
 const { spawn } = require('node:child_process');
@@ -26,64 +29,69 @@ const path = require('node:path');
 
 const buildDir = path.resolve(__dirname, '..', 'build', 'server');
 const wranglerConfigPath = path.join(buildDir, 'wrangler.json');
-const devVarsPath = path.join(buildDir, '.dev.vars');
 
-const runtimeVars = {};
+/** Container noise that must not become Worker bindings. */
+const SYSTEM_ENV_BLOCKLIST = new Set([
+  'PATH',
+  'HOME',
+  'SHELL',
+  'PWD',
+  'OLDPWD',
+  'HOSTNAME',
+  'SHLVL',
+  'TERM',
+  'LANG',
+  'LC_ALL',
+  'TMPDIR',
+  'USER',
+  'LOGNAME',
+  'NODE_VERSION',
+  'YARN_VERSION',
+  'NODE_OPTIONS',
+  'COREPACK_ROOT',
+]);
 
-if (process.env.ACCESS_PASSWORD !== undefined) {
-  runtimeVars.ACCESS_PASSWORD = process.env.ACCESS_PASSWORD;
+function collectContainerEnv() {
+  const vars = {};
+
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value === undefined) {
+      continue;
+    }
+
+    if (
+      SYSTEM_ENV_BLOCKLIST.has(name) ||
+      name.startsWith('npm_') ||
+      name.startsWith('PNPM_') ||
+      name.startsWith('WRANGLER_')
+    ) {
+      continue;
+    }
+
+    vars[name] = value;
+  }
+
+  return vars;
 }
 
-if (process.env.DISABLE_AUTH !== undefined) {
-  runtimeVars.DISABLE_AUTH = process.env.DISABLE_AUTH;
-}
-
-if (Object.keys(runtimeVars).length > 0) {
-  injectIntoWranglerConfig();
-  injectIntoDevVars();
-}
-
-function injectIntoWranglerConfig() {
+function injectIntoWranglerConfig(runtimeVars) {
   try {
     const config = JSON.parse(fs.readFileSync(wranglerConfigPath, 'utf8'));
 
+    // Container env wins over anything written into the config at build time.
     config.vars = { ...(config.vars ?? {}), ...runtimeVars };
+
     fs.writeFileSync(wranglerConfigPath, JSON.stringify(config, null, 2));
     console.log(
-      `[docker-start] Injected runtime env into ${path.relative(process.cwd(), wranglerConfigPath)}:`,
-      Object.keys(runtimeVars).join(', '),
+      `[docker-start] Injected ${Object.keys(runtimeVars).length} env vars into ${path.relative(process.cwd(), wranglerConfigPath)}`,
     );
   } catch (error) {
     /*
-     * Fall through: the gate still reads the build-time baked value, and an
-     * unwritable config must not take the container down.
+     * Fall through: without vars the worker has no provider keys and model
+     * requests fail with "No models found"/401, but an unwritable config must
+     * not take the container down.
      */
-    console.error(`[docker-start] Could not inject runtime env (${error.message}); continuing with build-time config.`);
-  }
-}
-
-function injectIntoDevVars() {
-  try {
-    let lines = [];
-
-    if (fs.existsSync(devVarsPath)) {
-      lines = fs.readFileSync(devVarsPath, 'utf8').split('\n').filter(Boolean);
-    }
-
-    const names = Object.keys(runtimeVars);
-
-    lines = lines.filter((line) => !names.some((name) => line.startsWith(`${name}=`)));
-    Object.entries(runtimeVars).forEach(([name, value]) => {
-      lines.push(`${name}=${value}`);
-    });
-
-    fs.writeFileSync(devVarsPath, `${lines.join('\n')}\n`);
-    console.log(
-      `[docker-start] Injected runtime env into ${path.relative(process.cwd(), devVarsPath)}:`,
-      names.join(', '),
-    );
-  } catch (error) {
-    console.error(`[docker-start] Could not update ${path.basename(devVarsPath)} (${error.message}); continuing.`);
+    console.error(`[docker-start] Could not inject env into ${wranglerConfigPath}: ${error.message}`);
   }
 }
 
@@ -97,6 +105,8 @@ if (!fs.existsSync(viteBin)) {
   console.error(`[docker-start] vite CLI not found at ${viteBin}; run the dependency install first.`);
   process.exit(1);
 }
+
+injectIntoWranglerConfig(collectContainerEnv());
 
 const port = process.env.PORT || '5173';
 

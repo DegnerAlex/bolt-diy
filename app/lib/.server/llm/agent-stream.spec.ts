@@ -33,6 +33,25 @@ const collect = async <TOOLS extends ToolSet>(
 afterEach(() => vi.useRealTimers());
 
 describe('agent provider recovery', () => {
+  it('preserves model identity fields through the stream wrappers (regression: provider loss crashed streamLanguageModelCall)', () => {
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({ stream: new ReadableStream({ start: () => undefined }) }),
+    });
+
+    for (const wrapped of [
+      withAgentStreamDeadlines(model),
+      withAgentToolCallRecovery(model, () => undefined),
+      withAgentToolCallRecovery(withAgentStreamDeadlines(model), () => undefined),
+    ]) {
+      const record = wrapped as unknown as Record<string, unknown>;
+
+      expect(typeof record.provider).toBe('string');
+      expect((record.provider as string).length).toBeGreaterThan(0);
+      expect(typeof record.modelId).toBe('string');
+      expect(record.specificationVersion).toBe('v4');
+    }
+  });
+
   it('terminates a silent stream after one retry across idle deadlines (2fde6f8)', async () => {
     vi.useFakeTimers();
 
