@@ -112,11 +112,34 @@ export function getAuthConfig(env: unknown): AuthConfig {
 }
 
 export function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.has(pathname);
+  return PUBLIC_PATHS.has(stripDataRequestSuffix(pathname));
 }
 
 function isApiPath(pathname: string): boolean {
   return pathname.startsWith('/api/') || pathname === '/api';
+}
+
+/**
+ * Single-fetch data requests address routes as `<route>.data`
+ * (e.g. `/login.data` for the login page).
+ */
+export function stripDataRequestSuffix(pathname: string): string {
+  return pathname.endsWith('.data') ? pathname.slice(0, -'.data'.length) : pathname;
+}
+
+function isDataRequest(pathname: string): boolean {
+  return pathname.endsWith('.data');
+}
+
+/**
+ * Bound the redirectTo parameter: an unauthenticated visitor whose request
+ * already carries a huge query (e.g. from a previous redirect loop) must not
+ * have that size carried into the login URL.
+ */
+const MAX_REDIRECT_LENGTH = 256;
+
+function capRedirectTarget(target: string): string {
+  return target.length <= MAX_REDIRECT_LENGTH ? target : '/';
 }
 
 /**
@@ -146,19 +169,31 @@ export async function isRequestAuthenticated(request: Request, env: unknown): Pr
 }
 
 /**
- * Only in-app redirect targets are honored after login.
+ * Only in-app redirect targets are honored after login, and only small ones —
+ * a bloated redirectTo (see the middleware redirect-loop comment) is dropped.
  */
+const MAX_SAFE_REDIRECT_LENGTH = 256;
+
 export function safeRedirectTarget(raw: FormDataEntryValue | string | null | undefined, fallback = '/'): string {
-  if (typeof raw !== 'string' || raw.length === 0 || !raw.startsWith('/')) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_SAFE_REDIRECT_LENGTH) {
     return fallback;
   }
 
   // Reject protocol-relative ('//evil.example') and backslash schemes ('/\evil').
-  if (raw.startsWith('//') || raw.startsWith('/\\')) {
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) {
     return fallback;
   }
 
-  return raw;
+  /*
+   * Single-fetch data URLs must never be followed as navigation targets, so a
+   * `.data` suffix on the path part is dropped. The query part is preserved.
+   */
+  const queryIndex = raw.indexOf('?');
+  const pathPart = queryIndex >= 0 ? raw.slice(0, queryIndex) : raw;
+  const queryPart = queryIndex >= 0 ? raw.slice(queryIndex) : '';
+  const target = stripDataRequestSuffix(pathPart) + queryPart;
+
+  return target.length > 0 ? target : fallback;
 }
 
 /**
@@ -178,16 +213,19 @@ export function createLogoutCookie(request: Request): string {
 /**
  * Root middleware: runs for every matched route, before loaders and actions.
  *
- * - Public paths pass through untouched.
+ * - Public paths pass through untouched, including their single-fetch data
+ *   requests (`/login.data`).
  * - When the gate is off, behavior is identical to the pre-gate app.
- * - API paths get a plain 401 instead of a redirect, so fetch-based clients
- *   and the Docker healthcheck see a machine-readable response.
+ * - API paths and data requests of protected routes get a plain 401 instead
+ *   of a redirect, so fetch-based clients and the Docker healthcheck see a
+ *   machine-readable response.
  * - Document requests are redirected to `/login?redirectTo=...`.
  */
 export const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
   const url = new URL(request.url);
+  const basePath = stripDataRequestSuffix(url.pathname);
 
-  if (isPublicPath(url.pathname)) {
+  if (isPublicPath(basePath)) {
     return next();
   }
 
@@ -203,7 +241,14 @@ export const authMiddleware: MiddlewareFunction<Response> = async ({ request, co
     return next();
   }
 
-  if (isApiPath(url.pathname)) {
+  /*
+   * Data requests (`<route>.data`) are answered with 401 like API paths:
+   * redirecting them would be followed by React Router's fetcher, and the
+   * previous behavior — redirecting with the data URL itself as redirectTo —
+   * produced a self-perpetuating redirect loop whose target grew (and was
+   * re-encoded) on every round trip until request headers overflowed (431).
+   */
+  if (isApiPath(basePath) || isDataRequest(url.pathname)) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
@@ -212,7 +257,7 @@ export const authMiddleware: MiddlewareFunction<Response> = async ({ request, co
 
   const loginUrl = new URL('/login', url);
 
-  loginUrl.searchParams.set('redirectTo', `${url.pathname}${url.search}`);
+  loginUrl.searchParams.set('redirectTo', capRedirectTarget(`${basePath}${url.search}`));
 
   return new Response(null, { status: 302, headers: { Location: loginUrl.toString() } });
 };

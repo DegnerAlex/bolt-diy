@@ -69,10 +69,16 @@ describe('isPublicPath', () => {
     expect(isPublicPath('/api/health')).toBe(true);
   });
 
+  it('allows single-fetch data requests of public paths through', () => {
+    expect(isPublicPath('/login.data')).toBe(true);
+    expect(isPublicPath('/api/health.data')).toBe(true);
+  });
+
   it('blocks everything else', () => {
     expect(isPublicPath('/')).toBe(false);
     expect(isPublicPath('/api/chat')).toBe(false);
     expect(isPublicPath('/api/healthz')).toBe(false);
+    expect(isPublicPath('/chat.data')).toBe(false);
   });
 });
 
@@ -117,6 +123,12 @@ describe('middleware', () => {
 
     await expect(response.text()).resolves.toBe('route');
   });
+
+  it('answers 401 for data requests of protected routes', async () => {
+    const response = await run(new Request('http://localhost/chat.data'), envWith({}));
+
+    expect(response.status).toBe(401);
+  });
 });
 
 describe('safeRedirectTarget', () => {
@@ -124,11 +136,21 @@ describe('safeRedirectTarget', () => {
     expect(safeRedirectTarget('/chat/abc')).toBe('/chat/abc');
   });
 
+  it('keeps query strings but strips .data suffixes', () => {
+    expect(safeRedirectTarget('/chat/abc?x=1')).toBe('/chat/abc?x=1');
+    expect(safeRedirectTarget('/login.data')).toBe('/login');
+    expect(safeRedirectTarget('/chat.data?x=1')).toBe('/chat?x=1');
+  });
+
   it('falls back for absolute and protocol-relative URLs', () => {
     expect(safeRedirectTarget('https://evil.example')).toBe('/');
     expect(safeRedirectTarget('//evil.example')).toBe('/');
     expect(safeRedirectTarget('/\\evil.example')).toBe('/');
     expect(safeRedirectTarget(null)).toBe('/');
+  });
+
+  it('falls back for oversized targets', () => {
+    expect(safeRedirectTarget(`/${'x'.repeat(300)}`)).toBe('/');
   });
 });
 
