@@ -481,7 +481,7 @@ export const ModelSelector = ({
 
         {modelMenu.isOpen && (
           <div
-            className="absolute z-10 w-full mt-1 py-1 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 shadow-lg"
+            className="absolute z-10 w-full bottom-full mb-1 py-1 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 shadow-lg"
             role="listbox"
             id="model-listbox"
           >
@@ -615,15 +615,16 @@ export const ModelSelector = ({
                 </div>
               ) : (
                 filteredModels.map((modelOption, index) => (
-                  <div
+                  <button
                     ref={(el) => {
                       modelMenu.optionsRef.current[index] = el;
                     }}
                     key={modelOption.name}
+                    type="button"
                     role="option"
                     aria-selected={model === modelOption.name}
                     className={classNames(
-                      'px-3 py-2 text-sm cursor-pointer',
+                      'block w-full px-3 py-2 text-sm cursor-pointer text-left',
                       'hover:bg-bolt-elements-background-depth-3',
                       'text-bolt-elements-textPrimary',
                       'outline-none',
@@ -664,7 +665,7 @@ export const ModelSelector = ({
                         )}
                       </div>
                     </div>
-                  </div>
+                  </button>
                 ))
               )}
             </div>
