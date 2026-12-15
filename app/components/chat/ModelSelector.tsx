@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSelectorMenu } from './useSelectorMenu';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
@@ -123,7 +123,28 @@ export const ModelSelector = ({
   modelLoading,
 }: ModelSelectorProps) => {
   const [showFreeModelsOnly, setShowFreeModelsOnly] = useState(false);
-  const modelMenu = useSelectorMenu(showFreeModelsOnly);
+
+  /*
+   * The model list renders as an inline button panel between the model row and
+   * the API-key row (no popup): it toggles on the model row click and the
+   * settings panel stretches upward to fit it. Search stays.
+   */
+  const [modelPanelOpen, setModelPanelOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState('');
+  const [modelDebouncedQuery, setModelDebouncedQuery] = useState('');
+  const modelSearchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setModelDebouncedQuery(modelQuery), 150);
+    return () => clearTimeout(timer);
+  }, [modelQuery]);
+
+  useEffect(() => {
+    if (modelPanelOpen) {
+      modelSearchRef.current?.focus();
+    }
+  }, [modelPanelOpen]);
+
   const providerMenu = useSelectorMenu();
 
   type ConnectionStatus = 'unknown' | 'connected' | 'disconnected';
@@ -166,12 +187,12 @@ export const ModelSelector = ({
       })
       .map((model) => {
         // Calculate search scores for fuzzy matching
-        const labelMatch = fuzzyMatch(modelMenu.debouncedQuery, model.label);
-        const nameMatch = fuzzyMatch(modelMenu.debouncedQuery, model.name);
-        const contextMatch = fuzzyMatch(modelMenu.debouncedQuery, formatContextSize(model.maxTokenAllowed));
+        const labelMatch = fuzzyMatch(modelDebouncedQuery, model.label);
+        const nameMatch = fuzzyMatch(modelDebouncedQuery, model.name);
+        const contextMatch = fuzzyMatch(modelDebouncedQuery, formatContextSize(model.maxTokenAllowed));
 
         const bestScore = Math.max(labelMatch.score, nameMatch.score, contextMatch.score);
-        const matches = labelMatch.matches || nameMatch.matches || contextMatch.matches || !modelMenu.debouncedQuery; // Show all if no query
+        const matches = labelMatch.matches || nameMatch.matches || contextMatch.matches || !modelDebouncedQuery; // Show all if no query
 
         return {
           ...model,
@@ -182,13 +203,13 @@ export const ModelSelector = ({
       .filter((model) => model.searchMatches)
       .sort((a, b) => {
         // Sort by search score (highest first), then by label
-        if (modelMenu.debouncedQuery) {
+        if (modelDebouncedQuery) {
           return b.searchScore - a.searchScore;
         }
 
         return a.label.localeCompare(b.label);
       });
-  }, [modelList, provider?.name, showFreeModelsOnly, modelMenu.debouncedQuery]);
+  }, [modelList, provider?.name, showFreeModelsOnly, modelDebouncedQuery]);
 
   const filteredProviders = useMemo(() => {
     if (!providerMenu.debouncedQuery) {
@@ -441,29 +462,25 @@ export const ModelSelector = ({
         )}
       </div>
 
-      {/* Model Combobox */}
-      <div
-        className="relative flex w-full min-w-[70%]"
-        onKeyDown={(event) => modelMenu.handleKeyDown(event, filteredModels, selectModel)}
-        ref={modelMenu.menuRef}
-      >
+      {/* Model row — toggles the inline button panel below */}
+      <div className="flex w-full min-w-[70%]">
         <div
           className={classNames(
             'w-full p-2 rounded-lg border border-bolt-elements-borderColor',
             'bg-bolt-elements-background-depth-2 text-bolt-elements-textPrimary',
             'focus-within:outline-none focus-within:ring-2 focus-within:ring-bolt-elements-focus',
             'transition-all cursor-pointer',
-            modelMenu.isOpen ? 'ring-2 ring-bolt-elements-focus' : undefined,
+            modelPanelOpen ? 'ring-2 ring-bolt-elements-focus' : undefined,
           )}
-          onClick={() => modelMenu.setIsOpen(!modelMenu.isOpen)}
+          onClick={() => setModelPanelOpen(!modelPanelOpen)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              modelMenu.setIsOpen(!modelMenu.isOpen);
+              setModelPanelOpen(!modelPanelOpen);
             }
           }}
           role="combobox"
-          aria-expanded={modelMenu.isOpen}
+          aria-expanded={modelPanelOpen}
           aria-controls="model-listbox"
           aria-haspopup="listbox"
           tabIndex={0}
@@ -472,20 +489,20 @@ export const ModelSelector = ({
             <div className="truncate">{modelList.find((m) => m.name === model)?.label || 'Select model'}</div>
             <div
               className={classNames(
-                'i-ph:caret-down w-4 h-4 text-bolt-elements-textSecondary opacity-75',
-                modelMenu.isOpen ? 'rotate-180' : undefined,
+                'i-ph:caret-up w-4 h-4 text-bolt-elements-textSecondary opacity-75',
+                !modelPanelOpen ? 'rotate-180' : undefined,
               )}
             />
           </div>
         </div>
 
-        {modelMenu.isOpen && (
+        {modelPanelOpen && (
           <div
-            className="absolute z-10 w-full bottom-full mb-1 py-1 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 shadow-lg"
+            className="rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-2 shadow-lg"
             role="listbox"
             id="model-listbox"
           >
-            <div className="px-2 pb-2 space-y-2">
+            <div className="px-1 pb-2 space-y-2">
               {/* Free Models Filter Toggle - Only show for OpenRouter */}
               {provider?.name === 'OpenRouter' && (
                 <div className="flex items-center gap-2">
@@ -516,7 +533,7 @@ export const ModelSelector = ({
               )}
 
               {/* Search Result Count */}
-              {modelMenu.debouncedQuery && filteredModels.length > 0 && (
+              {modelDebouncedQuery && filteredModels.length > 0 && (
                 <div className="text-xs text-bolt-elements-textTertiary px-1">
                   {filteredModels.length} model{filteredModels.length !== 1 ? 's' : ''} found
                   {filteredModels.length > 5 && ' (showing best matches)'}
@@ -526,10 +543,10 @@ export const ModelSelector = ({
               {/* Search Input */}
               <div className="relative">
                 <input
-                  ref={modelMenu.searchInputRef}
+                  ref={modelSearchRef}
                   type="text"
-                  value={modelMenu.query}
-                  onChange={(e) => modelMenu.setQuery(e.target.value)}
+                  value={modelQuery}
+                  onChange={(e) => setModelQuery(e.target.value)}
                   placeholder="Search models... (⌘K to clear)"
                   className={classNames(
                     'w-full pl-8 pr-8 py-1.5 rounded-md text-sm',
@@ -538,19 +555,19 @@ export const ModelSelector = ({
                     'focus:outline-none focus:ring-2 focus:ring-bolt-elements-focus',
                     'transition-all',
                   )}
-                  onClick={(e) => e.stopPropagation()}
                   role="searchbox"
                   aria-label="Search models"
                 />
                 <div className="absolute left-2.5 top-1/2 -translate-y-1/2">
                   <span className="i-ph:magnifying-glass text-bolt-elements-textTertiary" />
                 </div>
-                {modelMenu.query && (
+                {modelQuery && (
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      modelMenu.clearSearch();
+                    onClick={() => {
+                      setModelQuery('');
+                      setModelDebouncedQuery('');
+                      modelSearchRef.current?.focus();
                     }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-bolt-elements-background-depth-3 transition-colors"
                     aria-label="Clear search"
@@ -563,7 +580,7 @@ export const ModelSelector = ({
 
             <div
               className={classNames(
-                'max-h-60 overflow-y-auto',
+                'max-h-60 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 content-start',
                 'sm:scrollbar-none',
                 '[&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar]:h-2',
                 '[&::-webkit-scrollbar-thumb]:bg-bolt-elements-borderColor',
@@ -587,69 +604,66 @@ export const ModelSelector = ({
               ) : filteredModels.length === 0 ? (
                 <div className="px-3 py-3 text-sm">
                   <div className="text-bolt-elements-textTertiary mb-1">
-                    {modelMenu.debouncedQuery
-                      ? `No models match "${modelMenu.debouncedQuery}"${showFreeModelsOnly ? ' (free only)' : ''}`
+                    {modelDebouncedQuery
+                      ? `No models match "${modelDebouncedQuery}"${showFreeModelsOnly ? ' (free only)' : ''}`
                       : showFreeModelsOnly
                         ? 'No free models available'
                         : provider?.name && LOCAL_PROVIDERS.includes(provider.name)
                           ? `No models found — is ${provider.name} running?`
                           : 'No models available'}
                   </div>
-                  {!modelMenu.debouncedQuery && provider?.name && LOCAL_PROVIDERS.includes(provider.name) && (
+                  {!modelDebouncedQuery && provider?.name && LOCAL_PROVIDERS.includes(provider.name) && (
                     <div className="text-xs text-bolt-elements-textTertiary mt-1">
                       Make sure {provider.name} is running and has at least one model loaded.
                       {provider.name === 'Ollama' && ' Try: ollama pull llama3.2'}
                       {provider.name === 'LMStudio' && ' Load a model in LM Studio first.'}
                     </div>
                   )}
-                  {modelMenu.debouncedQuery && (
+                  {modelDebouncedQuery && (
                     <div className="text-xs text-bolt-elements-textTertiary">
                       Try searching for model names, context sizes (e.g., "128k", "1M"), or capabilities
                     </div>
                   )}
-                  {showFreeModelsOnly && !modelMenu.debouncedQuery && (
+                  {showFreeModelsOnly && !modelDebouncedQuery && (
                     <div className="text-xs text-bolt-elements-textTertiary">
                       Try disabling the "Free models only" filter to see all available models
                     </div>
                   )}
                 </div>
               ) : (
-                filteredModels.map((modelOption, index) => (
+                filteredModels.map((modelOption) => (
                   <button
-                    ref={(el) => {
-                      modelMenu.optionsRef.current[index] = el;
-                    }}
                     key={modelOption.name}
                     type="button"
                     role="option"
                     aria-selected={model === modelOption.name}
                     className={classNames(
-                      'block w-full px-3 py-2 text-sm cursor-pointer text-left',
+                      'rounded-md px-3 py-2 text-sm cursor-pointer text-left',
+                      'transition-colors',
                       'hover:bg-bolt-elements-background-depth-3',
                       'text-bolt-elements-textPrimary',
                       'outline-none',
-                      model === modelOption.name || modelMenu.focusedIndex === index
-                        ? 'bg-bolt-elements-background-depth-3'
-                        : undefined,
-                      modelMenu.focusedIndex === index ? 'ring-1 ring-inset ring-bolt-elements-focus' : undefined,
+                      model === modelOption.name
+                        ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent ring-1 ring-bolt-elements-item-contentAccent/40'
+                        : 'bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor',
                     )}
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    onClick={() => {
                       selectModel(modelOption);
-                      modelMenu.closeAndReset();
+                      setModelPanelOpen(false);
+                      setModelQuery('');
+                      setModelDebouncedQuery('');
                     }}
-                    tabIndex={modelMenu.focusedIndex === index ? 0 : -1}
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex-1 min-w-0">
                         <div className="truncate">
-                          <span>{highlightText(modelOption.label, modelMenu.debouncedQuery)}</span>
+                          <span>{highlightText(modelOption.label, modelDebouncedQuery)}</span>
                         </div>
                         <div className="flex items-center gap-2 mt-0.5">
                           <span className="text-xs text-bolt-elements-textTertiary">
                             {formatContextSize(modelOption.maxTokenAllowed)} tokens
                           </span>
-                          {modelMenu.debouncedQuery && (modelOption as any).searchScore > 70 && (
+                          {modelDebouncedQuery && (modelOption as any).searchScore > 70 && (
                             <span className="text-xs text-green-500 font-medium">
                               {(modelOption as any).searchScore.toFixed(0)}% match
                             </span>
