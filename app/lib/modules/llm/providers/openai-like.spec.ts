@@ -75,8 +75,8 @@ describe('OpenAILikeProvider.getDynamicModels', () => {
         }),
       );
 
-      // Fetched list wins over the env fallback
-      expect(models.map((model) => model.name)).toEqual(['glm-5.3-flash']);
+      // Env-configured models come first; endpoint models are appended deduped
+      expect(models.map((model) => model.name)).toEqual(['fallback-model', 'glm-5.3-flash']);
       expect(fetchSpy).toHaveBeenCalledWith(
         'https://example.com/v1/models',
         expect.objectContaining({ headers: { Authorization: 'Bearer k' } }),

@@ -1,5 +1,6 @@
 import ignore from 'ignore';
 import { STARTER_TEMPLATES } from './constants';
+import { createOpenspecSkeletonFiles } from './openspec';
 import { createCommandActionsString, detectProjectCommands } from './projectCommands';
 import type { ProviderInfo } from '~/types/model';
 
@@ -123,6 +124,20 @@ export async function getTemplates(templateName: string, title?: string, signal?
     filesToImport.files = filteredFiles;
     filesToImport.ignoreFile = ignoredFiles;
   }
+
+  /*
+   * Every starter project gets the OpenSpec scaffolding (project.md, specs/,
+   * changes/archive/, AGENTS.md): it flows with the template files both into
+   * the artifact actions (the chat replays them into WebContainer) and into
+   * the persisted snapshot.
+   */
+  const openspecFiles = createOpenspecSkeletonFiles(title || template.label || '').map((file) => ({
+    name: file.path.split('/').pop() ?? file.path,
+    path: file.path,
+    content: file.content,
+  }));
+
+  filesToImport.files = [...filesToImport.files, ...openspecFiles];
 
   const assistantMessage = `
 Bolt is initializing your project with the required files using the ${template.name} template.

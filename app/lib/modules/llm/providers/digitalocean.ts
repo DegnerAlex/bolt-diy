@@ -46,7 +46,33 @@ export default class DigitalOceanProvider extends BaseProvider {
     settings?: IProviderSetting,
     serverEnv: Record<string, string> = {},
   ): Promise<ModelInfo[]> {
-    // 1. models.dev catalog — same source of truth as OpenCode
+    /*
+     * DIGITALOCEAN_API_MODELS is an explicit owner configuration: its models
+     * come FIRST (the first listed one becomes the default pick), and the
+     * catalog / endpoint models are appended after it, deduped.
+     */
+    const modelsEnv = serverEnv.DIGITALOCEAN_API_MODELS || settings?.DIGITALOCEAN_API_MODELS;
+    const envModels = modelsEnv ? this._parseModelsFromEnv(modelsEnv) : [];
+
+    if (envModels.length > 0) {
+      const envNames = new Set(envModels.map((model) => model.name));
+
+      const extraModels = (await this._discoverRemoteModels(apiKeys, settings, serverEnv)).filter(
+        (model) => !envNames.has(model.name),
+      );
+
+      return [...envModels, ...extraModels];
+    }
+
+    return this._discoverRemoteModels(apiKeys, settings, serverEnv);
+  }
+
+  /** models.dev catalog first, then the platform's own /models endpoint. */
+  private async _discoverRemoteModels(
+    apiKeys?: Record<string, string>,
+    settings?: IProviderSetting,
+    serverEnv: Record<string, string> = {},
+  ): Promise<ModelInfo[]> {
     const catalogModels = await getCatalogModels('digitalocean', this.name);
 
     if (catalogModels?.length) {
@@ -60,45 +86,37 @@ export default class DigitalOceanProvider extends BaseProvider {
 
     const apiKey = this._resolveApiKey(apiKeys, settings, serverEnv);
 
-    // 2. the platform's own OpenAI-compatible /models endpoint
-    if (baseUrl && apiKey) {
-      try {
-        const response = await fetch(`${baseUrl}/models`, {
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-          },
-          signal: this.createTimeoutSignal(),
-        });
+    if (!baseUrl || !apiKey) {
+      return [];
+    }
 
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
+    try {
+      const response = await fetch(`${baseUrl}/models`, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: this.createTimeoutSignal(),
+      });
 
-        const res = (await response.json()) as OpenAIModelsResponse;
-
-        return res.data
-          .filter((model) => typeof model?.id === 'string' && !model.id.startsWith('all-'))
-          .map((model) => ({
-            name: model.id,
-            label: model.id,
-            provider: this.name,
-            maxTokenAllowed: 8000,
-          }));
-      } catch (error) {
-        logger.info(`${this.name}: Could not fetch /models endpoint, checking fallback env`, error);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
+
+      const res = (await response.json()) as OpenAIModelsResponse;
+
+      return res.data
+        .filter((model) => typeof model?.id === 'string' && !model.id.startsWith('all-'))
+        .map((model) => ({
+          name: model.id,
+          label: model.id,
+          provider: this.name,
+          maxTokenAllowed: 8000,
+        }));
+    } catch (error) {
+      logger.info(`${this.name}: Could not fetch /models endpoint, checking fallback env`, error);
+
+      return [];
     }
-
-    // 3. offline env fallback — works without an endpoint at all
-    const modelsEnv = serverEnv.DIGITALOCEAN_API_MODELS || settings?.DIGITALOCEAN_API_MODELS;
-
-    if (modelsEnv) {
-      logger.info(`${this.name}: Using DIGITALOCEAN_API_MODELS fallback`);
-
-      return this._parseModelsFromEnv(modelsEnv);
-    }
-
-    return [];
   }
 
   /**
