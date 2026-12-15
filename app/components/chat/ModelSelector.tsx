@@ -220,13 +220,12 @@ export const ModelSelector = ({
       return;
     }
 
+    /*
+     * Only switch the provider: the model is resolved by the parent's
+     * provider-change handler (Settings defaultModel → first available
+     * model). Selecting a stale first model here used to race with it.
+     */
     setProvider(option);
-
-    const firstModel = modelList.find((candidate) => candidate.provider === option.name);
-
-    if (firstModel) {
-      setModel?.(firstModel.name);
-    }
   };
 
   useEffect(() => {
