@@ -390,12 +390,24 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             }
 
             if (finishReason !== 'length') {
+              /*
+               * Model identity for the client-side cost estimate: the same
+               * markers the server routing used (last user message headers).
+               */
+              const lastUserMessage = processedMessages.filter((x) => x.role === 'user').slice(-1)[0];
+
+              const { model: usageModel, provider: usageProvider } = lastUserMessage
+                ? extractPropertiesFromMessage(lastUserMessage)
+                : { model: undefined as string | undefined, provider: undefined as string | undefined };
+
               writer.write({
                 type: 'data-usage',
                 data: {
                   completionTokens: cumulativeUsage.completionTokens,
                   promptTokens: cumulativeUsage.promptTokens,
                   totalTokens: cumulativeUsage.totalTokens,
+                  model: usageModel,
+                  provider: usageProvider,
                 },
               });
               writeProgress('response', 'complete', 'Response Generated');

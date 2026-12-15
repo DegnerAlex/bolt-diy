@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai';
 import { memo, Fragment } from 'react';
+import { useEffect, useState } from 'react';
 import { Markdown } from './Markdown';
 import { ThinkingDetails } from './Thinking';
 import { ToolInvocations } from './ToolInvocations';
@@ -17,6 +18,7 @@ import { workbenchStore } from '~/lib/stores/workbench';
 import type { ToolCallAnnotation } from '~/types/context';
 import type { ProviderInfo } from '~/types/model';
 import { WORK_DIR } from '~/utils/constants';
+import { calculateCost, getModelPricing, type ModelPricing } from '~/utils/model-pricing';
 
 interface AssistantMessageProps {
   content?: unknown;
@@ -44,6 +46,47 @@ function openArtifactInWorkbench(filePath: string) {
   }
 
   workbenchStore.setSelectedFile(`${WORK_DIR}/${filePath}`);
+}
+
+/**
+ * Per-message cost estimate (OpenCode-style), resolved from the models.dev
+ * catalog. Renders nothing when the model is unknown to the catalog (e.g.
+ * custom OpenAILike endpoints) — tokens-only display stays intact.
+ */
+function MessageCost({
+  model,
+  provider,
+  usage,
+}: {
+  model?: string;
+  provider?: string;
+  usage: { promptTokens: number; completionTokens: number };
+}) {
+  const [pricing, setPricing] = useState<ModelPricing | undefined>(undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (model && provider) {
+      void getModelPricing(provider, model).then((result) => {
+        if (!cancelled) {
+          setPricing(result);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [model, provider]);
+
+  if (!pricing) {
+    return null;
+  }
+
+  const cost = calculateCost(usage, pricing);
+
+  return <span className="text-bolt-elements-textSecondary">${cost.toFixed(4)}</span>;
 }
 
 function normalizedFilePath(path: string) {
@@ -114,6 +157,9 @@ export const AssistantMessage = memo(
           }
         : undefined;
 
+    const usageModelName = typeof usageData?.model === 'string' ? usageData.model : undefined;
+    const usageProviderName = typeof usageData?.provider === 'string' ? usageData.provider : undefined;
+
     /*
      * Note the tool filter: `part.type === 'tool-invocation'` also type checks
      * against v5's `tool-${string}` discriminant, so it kept compiling while
@@ -172,6 +218,11 @@ export const AssistantMessage = memo(
             <div className="flex w-full items-center justify-between">
               {usage && (
                 <div>
+                  <MessageCost
+                    model={usageModelName ?? model}
+                    provider={usageProviderName ?? provider?.name}
+                    usage={usage}
+                  />{' '}
                   Tokens: {usage.totalTokens} (prompt: {usage.promptTokens}, completion: {usage.completionTokens})
                 </div>
               )}
