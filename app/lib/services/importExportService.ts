@@ -144,8 +144,12 @@ export class ImportExportService {
           error_logs: this._safeGetItem('error_logs'),
           bolt_read_logs: this._safeGetItem('bolt_read_logs'),
 
-          // Event logs
-          eventLogs: allCookies.eventLogs,
+          /*
+           * Event logs — stored in localStorage since the cookie stopped
+           * carrying them (cookie bloat / 431); the cookie is only a legacy
+           * fallback for old exports.
+           */
+          eventLogs: this._safeGetItem('bolt_event_logs') ?? allCookies.eventLogs,
         },
 
         // Update settings
@@ -487,7 +491,7 @@ export class ImportExportService {
       });
 
       // Import debug cookies
-      const debugCookies = ['isDebugEnabled', 'eventLogs'];
+      const debugCookies = ['isDebugEnabled'];
       debugCookies.forEach((key) => {
         if (data.debug[key]) {
           try {
@@ -497,6 +501,14 @@ export class ImportExportService {
           }
         }
       });
+
+      /*
+       * Event logs live in localStorage (cookie storage caused oversized
+       * request headers — 431); `isDebugEnabled` stays a cookie.
+       */
+      if (data.debug.eventLogs) {
+        this._safeSetItem('bolt_event_logs', data.debug.eventLogs);
+      }
     }
 
     // Import update settings
@@ -560,7 +572,11 @@ export class ImportExportService {
             'tabConfiguration',
             'cachedPrompt',
             'isDebugEnabled',
-            'eventLogs',
+
+            /*
+             * 'eventLogs' moved to localStorage: cookies made request
+             * headers oversized (431)
+             */
           ].includes(key);
 
           if (isCookie) {

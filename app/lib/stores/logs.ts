@@ -1,9 +1,25 @@
 import Cookies from 'js-cookie';
 import { atom, map } from 'nanostores';
-import { setSecureCookie } from '~/lib/api/secure-cookies';
+import { removeSecureCookie } from '~/lib/api/secure-cookies';
 import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('LogStore');
+
+/*
+ * Logs are persisted to localStorage, NOT to a cookie.
+ *
+ * They used to live in the `eventLogs` cookie, which rewrote up to 1000 log
+ * entries (including full request/response details) into the Cookie header of
+ * *every* request — exceeding server header limits once enough entries had
+ * accumulated, with the server answering `431 Request Header Fields Too
+ * Large`. localStorage has a ~5 MB budget, is never sent to the server, and
+ * survives the same lifetime.
+ *
+ * `_loadLogs` migrates the legacy cookie into localStorage and deletes it,
+ * which un-blocks browsers already carrying an oversized `eventLogs` cookie.
+ */
+const LOGS_STORAGE_KEY = 'bolt_event_logs';
+const LEGACY_LOGS_COOKIE = 'eventLogs';
 
 export interface LogEntry {
   id: string;
@@ -68,15 +84,29 @@ class LogStore {
   }
 
   private _loadLogs() {
-    const savedLogs = Cookies.get('eventLogs');
+    if (typeof window === 'undefined') {
+      return;
+    }
 
-    if (savedLogs) {
-      try {
-        const parsedLogs = JSON.parse(savedLogs);
-        this._logs.set(parsedLogs);
-      } catch (error) {
-        logger.error('Failed to parse logs from cookies:', error);
+    try {
+      const legacyCookie = Cookies.get(LEGACY_LOGS_COOKIE);
+      const savedLogs = localStorage.getItem(LOGS_STORAGE_KEY);
+
+      if (legacyCookie) {
+        // Migration: localStorage wins if both sources exist.
+        if (!savedLogs) {
+          const parsed = JSON.parse(legacyCookie);
+
+          this._logs.set(parsed);
+          localStorage.setItem(LOGS_STORAGE_KEY, legacyCookie);
+        }
+
+        removeSecureCookie(LEGACY_LOGS_COOKIE);
+      } else if (savedLogs) {
+        this._logs.set(JSON.parse(savedLogs));
       }
+    } catch (error) {
+      logger.error('Failed to load logs:', error);
     }
   }
 
@@ -98,8 +128,19 @@ class LogStore {
   }
 
   private _saveLogs() {
-    const currentLogs = this._logs.get();
-    setSecureCookie('eventLogs', JSON.stringify(currentLogs));
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    try {
+      localStorage.setItem(LOGS_STORAGE_KEY, JSON.stringify(this._logs.get()));
+    } catch (error) {
+      /*
+       * Quota errors on a 5 MB budget are virtually impossible for logs, but a
+       * failed save must never break the app.
+       */
+      logger.error('Failed to save logs:', error);
+    }
   }
 
   private _saveReadLogs() {
