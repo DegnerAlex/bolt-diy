@@ -47,7 +47,7 @@ export default class DigitalOceanProvider extends BaseProvider {
     serverEnv: Record<string, string> = {},
   ): Promise<ModelInfo[]> {
     // 1. models.dev catalog — same source of truth as OpenCode
-    const catalogModels = await getCatalogModels('digitalocean');
+    const catalogModels = await getCatalogModels('digitalocean', this.name);
 
     if (catalogModels?.length) {
       return catalogModels;

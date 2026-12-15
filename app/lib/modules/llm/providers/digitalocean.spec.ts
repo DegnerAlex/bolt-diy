@@ -38,6 +38,9 @@ describe('DigitalOceanProvider.getDynamicModels', () => {
 
     expect(glm?.maxTokenAllowed).toBe(200000);
     expect(glm?.maxCompletionTokens).toBe(32768);
+
+    // The picker filters by the bolt provider name, not the catalog id
+    expect(models.every((model) => model.provider === 'DigitalOcean')).toBe(true);
   });
 
   it('falls back to the /models endpoint when the catalog is unreachable', async () => {

@@ -80,12 +80,14 @@ async function loadCatalog(): Promise<Catalog | undefined> {
  *   drive the chat, whose agent loop requires tool calls;
  * - `limit.context` maps to `maxTokenAllowed` (the context-size hint);
  * - `limit.output` maps to `maxCompletionTokens` (the completion budget the
- *   output-limit guard reads).
+ *   output-limit guard reads);
+ * - every entry carries the bolt provider name (e.g. `DigitalOcean`), NOT the
+ *   catalog id — the model selector filters by it.
  *
  * Returns undefined when the catalog is unreachable or the provider is
  * unknown to it — callers fall back to their own sources.
  */
-export async function getCatalogModels(providerId: string): Promise<ModelInfo[] | undefined> {
+export async function getCatalogModels(providerId: string, boltProviderName: string): Promise<ModelInfo[] | undefined> {
   const catalog = await loadCatalog();
 
   const provider = catalog?.[providerId];
@@ -104,7 +106,7 @@ export async function getCatalogModels(providerId: string): Promise<ModelInfo[] 
     models.push({
       name: modelId,
       label: details.name ?? modelId,
-      provider: providerId,
+      provider: boltProviderName,
       maxTokenAllowed: details.limit?.context ?? 8000,
       ...(details.limit?.output && { maxCompletionTokens: details.limit.output }),
     });
