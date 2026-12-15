@@ -230,7 +230,7 @@ export async function streamText(props: {
     systemPrompt = withDevelopmentCommentaryWorkstyle(systemPrompt);
 
     // Spec-driven workflow for the generated project (OpenSpec conventions)
-    systemPrompt += OPENSPEC_WORKFLOW_SECTION;
+    systemPrompt += `\n\n${OPENSPEC_WORKFLOW_SECTION}`;
   }
 
   if (chatMode === 'build' && agentMode && !options?.prepareStep) {
