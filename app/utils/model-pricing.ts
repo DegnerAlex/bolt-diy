@@ -23,7 +23,11 @@ export interface ModelPricing {
   output: number;
 }
 
-type PricingCatalog = Record<string, Record<string, { cost?: { input?: number; output?: number } }>>;
+type CatalogModelShape = { cost?: { input?: number; output?: number } };
+
+type CatalogProviderShape = { models?: Record<string, CatalogModelShape> };
+
+type PricingCatalog = Record<string, CatalogProviderShape>;
 
 interface CacheEntry {
   fetchedAt: number;
@@ -165,12 +169,18 @@ export async function getModelPricing(providerName: string, modelId: string): Pr
       continue;
     }
 
-    for (const modelKey of Object.keys(providerCatalog)) {
+    /*
+     * Real catalog shape: provider.models.{modelId}; the direct-key form is
+     * kept only as a defensive fallback.
+     */
+    const modelCatalog: Record<string, CatalogModelShape> = providerCatalog.models ?? providerCatalog;
+
+    for (const modelKey of Object.keys(modelCatalog)) {
       if (!modelVariants.includes(modelKey.toLowerCase())) {
         continue;
       }
 
-      const cost = providerCatalog[modelKey]?.cost;
+      const cost = modelCatalog[modelKey]?.cost;
 
       if (typeof cost?.input === 'number' && typeof cost?.output === 'number') {
         return { input: cost.input, output: cost.output };

@@ -257,6 +257,35 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       }
     }, [providerList]);
 
+    /*
+     * Catalog-driven providers (DigitalOcean, OpenAILike, …) resolve their
+     * models server-side without requiring the provider to be enabled in
+     * Settings: pull the list the moment the provider is picked, so the
+     * dropdown is never empty. The server caches the catalog, so this is
+     * cheap; per-provider entries are replaced on merge.
+     */
+    const loadProviderModels = async (providerName: string) => {
+      let providerModels: ModelInfo[] = [];
+
+      try {
+        const response = await fetch(`/api/models/${encodeURIComponent(providerName)}`);
+        const data = await response.json();
+        providerModels = (data as { modelList: ModelInfo[] }).modelList;
+      } catch (error) {
+        console.error('Error loading dynamic models for:', providerName, error);
+      }
+
+      setModelList((prevModels) => {
+        const otherModels = prevModels.filter((model) => model.provider !== providerName);
+        return [...otherModels, ...providerModels];
+      });
+    };
+
+    const handleProviderChange = (newProvider: ProviderInfo) => {
+      setProvider?.(newProvider);
+      void loadProviderModels(newProvider.name);
+    };
+
     const onApiKeysChange = async (providerName: string, apiKey: string) => {
       const newApiKeys = { ...apiKeys, [providerName]: apiKey };
       setApiKeys(newApiKeys);
@@ -488,7 +517,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   isModelSettingsCollapsed={isModelSettingsCollapsed}
                   setIsModelSettingsCollapsed={setIsModelSettingsCollapsed}
                   provider={provider}
-                  setProvider={setProvider}
+                  setProvider={handleProviderChange}
                   providerList={providerList || (PROVIDER_LIST as ProviderInfo[])}
                   model={model}
                   setModel={setModel}

@@ -4,10 +4,14 @@ import { calculateCost } from './model-pricing';
 
 const CATALOG = {
   anthropic: {
-    'claude-sonnet-4': { cost: { input: 3, output: 15 } },
+    models: {
+      'claude-sonnet-4': { cost: { input: 3, output: 15 } },
+    },
   },
   openrouter: {
-    'z-ai/glm-5.3-flash': { cost: { input: 0.2, output: 1 } },
+    models: {
+      'z-ai/glm-5.3-flash': { cost: { input: 0.2, output: 1 } },
+    },
   },
 };
 
