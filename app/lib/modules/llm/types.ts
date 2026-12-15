@@ -40,4 +40,11 @@ export interface ProviderConfig {
   baseUrlKey?: string;
   baseUrl?: string;
   apiTokenKey?: string;
+
+  /**
+   * Env var holding the owner's explicit model list (`model:limit;…`) for this
+   * provider. Listed models are prioritized (the first becomes the default
+   * pick); falls back to `<PROVIDER>_API_MODELS`.
+   */
+  modelsKey?: string;
 }

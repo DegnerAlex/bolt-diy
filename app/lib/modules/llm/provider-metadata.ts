@@ -852,6 +852,7 @@ export const PROVIDER_METADATA = {
       baseUrlKey: 'DIGITALOCEAN_API_BASE_URL',
       baseUrl: 'https://inference.digitalocean.com/v1',
       apiTokenKey: 'DIGITALOCEAN_API_KEY',
+      modelsKey: 'DIGITALOCEAN_API_MODELS',
     },
 
     staticModels: [],
@@ -864,6 +865,7 @@ export const PROVIDER_METADATA = {
     config: {
       baseUrlKey: 'OPENAI_LIKE_API_BASE_URL',
       apiTokenKey: 'OPENAI_LIKE_API_KEY',
+      modelsKey: 'OPENAI_LIKE_API_MODELS',
     },
 
     staticModels: [],
