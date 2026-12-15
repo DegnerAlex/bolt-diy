@@ -20,7 +20,7 @@ import { repairBuildToolCall } from '~/lib/.server/llm/project-tool-input';
 import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
-import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
+import { extractPropertiesFromMessage, parseOpenAILikePrices } from '~/lib/.server/llm/utils';
 import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
@@ -400,6 +400,15 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                 ? extractPropertiesFromMessage(lastUserMessage)
                 : { model: undefined as string | undefined, provider: undefined as string | undefined };
 
+              /*
+               * Custom OpenAILike models missing from the pricing catalogs get
+               * their prices from OPENAI_LIKE_API_PRICES=model:input/output.
+               */
+              const pricing =
+                usageProvider === 'OpenAILike'
+                  ? parseOpenAILikePrices(context.cloudflare?.env?.OPENAI_LIKE_API_PRICES)[usageModel ?? '']
+                  : undefined;
+
               writer.write({
                 type: 'data-usage',
                 data: {
@@ -408,6 +417,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                   totalTokens: cumulativeUsage.totalTokens,
                   model: usageModel,
                   provider: usageProvider,
+                  ...(pricing && { pricing }),
                 },
               });
               writeProgress('response', 'complete', 'Response Generated');

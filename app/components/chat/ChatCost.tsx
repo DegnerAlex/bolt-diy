@@ -12,6 +12,9 @@ interface UsageEntry {
   completionTokens: number;
   model?: string;
   provider?: string;
+
+  /** Prices stated by the server; skip the catalog when present. */
+  pricing?: { input: number; output: number };
 }
 
 /**
@@ -30,7 +33,7 @@ function collectUsageEntries(messages: AnyMessage[]): UsageEntry[] {
     const usageAnnotations = getMessageAnnotations(message).filter((annotation) => annotation.type === 'usage');
 
     for (const annotation of usageAnnotations) {
-      const { promptTokens, completionTokens, model, provider } = annotation as Record<string, unknown>;
+      const { promptTokens, completionTokens, model, provider, pricing } = annotation as Record<string, unknown>;
 
       if (typeof promptTokens === 'number' && typeof completionTokens === 'number') {
         entries.push({
@@ -38,6 +41,13 @@ function collectUsageEntries(messages: AnyMessage[]): UsageEntry[] {
           completionTokens,
           model: typeof model === 'string' ? model : undefined,
           provider: typeof provider === 'string' ? provider : undefined,
+          pricing:
+            pricing &&
+            typeof pricing === 'object' &&
+            typeof (pricing as any).input === 'number' &&
+            typeof (pricing as any).output === 'number'
+              ? { input: (pricing as any).input, output: (pricing as any).output }
+              : undefined,
         });
       }
     }
@@ -90,12 +100,15 @@ export function ChatCost({ messages }: ChatCostProps) {
       return sum;
     }
 
-    const price = pricing[`${entry.provider}:${entry.model}`];
+    // Server-stated prices win over the catalog.
+    const price = entry.pricing ?? pricing[`${entry.provider}:${entry.model}`];
 
     return price && price !== 'unknown' ? sum + calculateCost(entry, price) : sum;
   }, 0);
 
-  const priced = entries.some((entry) => pricing[`${entry.provider}:${entry.model}`] !== undefined);
+  const priced = entries.some(
+    (entry) => entry.pricing !== undefined || pricing[`${entry.provider}:${entry.model}`] !== undefined,
+  );
 
   if (entries.length === 0 || !priced || total <= 0) {
     return null;

@@ -9,7 +9,8 @@ import {
 import type { ContextAnnotation } from '~/types/context';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, MODEL_REGEX, PROVIDER_REGEX } from '~/utils/constants';
 
-export function extractPropertiesFromMessage(message: AnyMessage): {  model: string;
+export function extractPropertiesFromMessage(message: AnyMessage): {
+  model: string;
   provider: string;
   content: string;
   parts?: Record<string, unknown>[];
