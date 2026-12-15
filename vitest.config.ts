@@ -56,6 +56,7 @@ const DOM_TESTS = [
   'app/lib/hooks/useShortcuts.spec.ts',
   'app/lib/hooks/useStickToBottom.spec.tsx',
   'app/lib/hooks/useGit.spec.ts',
+  'app/components/chat/ChatCost.test.tsx',
   'app/lib/persistence/useChatHistory.spec.tsx',
   'app/utils/folderImport.spec.ts',
   'app/utils/debug-environment.spec.ts',
