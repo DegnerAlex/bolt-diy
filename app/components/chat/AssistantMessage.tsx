@@ -98,7 +98,7 @@ function MessageCost({
 
   const cost = calculateCost(usage, pricing);
 
-  return <span className="text-bolt-elements-textSecondary">${cost.toFixed(4)}</span>;
+  return <span>${cost.toFixed(4)}</span>;
 }
 
 function normalizedFilePath(path: string) {

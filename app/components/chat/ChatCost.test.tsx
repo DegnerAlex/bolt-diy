@@ -47,17 +47,18 @@ describe('ChatCost', () => {
   });
 
   it('renders nothing without usage data', () => {
-    const { container } = render(<ChatCost messages={[{ id: 'u1', role: 'user', parts: [] } as AnyMessage]} />);
+    render(<ChatCost messages={[{ id: 'u1', role: 'user', parts: [] } as AnyMessage]} />);
 
-    expect(container.textContent).toBe('');
+    // Always visible: zero cost before any request
+    expect(screen.getByText('$0.0000')).toBeInTheDocument();
   });
 
-  it('renders nothing when prices stay unknown', async () => {
+  it('renders $0.0000 when prices stay unknown', async () => {
     const { getModelPricing } = await import('~/utils/model-pricing');
 
     vi.mocked(getModelPricing).mockResolvedValue(undefined);
 
-    const { container } = render(
+    render(
       <ChatCost
         messages={[
           assistantMessage({ promptTokens: 10, completionTokens: 10, model: 'custom', provider: 'OpenAILike' }),
@@ -67,6 +68,6 @@ describe('ChatCost', () => {
 
     await waitFor(() => expect(getModelPricing).toHaveBeenCalled());
 
-    expect(container.textContent).toBe('');
+    expect(screen.getByText('$0.0000')).toBeInTheDocument();
   });
 });

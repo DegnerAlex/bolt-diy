@@ -58,8 +58,8 @@ function collectUsageEntries(messages: AnyMessage[]): UsageEntry[] {
 
 /**
  * OpenCode-style chat cost total for the composer toolbar: the estimated USD
- * spend of all assistant messages in the chat. Hidden entirely when prices
- * are unavailable (catalog offline or models unknown to it).
+ * spend of all assistant messages in the chat. Always visible, starting at
+ * $0.0000; models missing from the catalog simply contribute nothing.
  */
 export function ChatCost({ messages }: ChatCostProps) {
   const entries = useMemo(() => collectUsageEntries(messages ?? []), [messages]);
@@ -106,21 +106,13 @@ export function ChatCost({ messages }: ChatCostProps) {
     return price && price !== 'unknown' ? sum + calculateCost(entry, price) : sum;
   }, 0);
 
-  const priced = entries.some(
-    (entry) => entry.pricing !== undefined || pricing[`${entry.provider}:${entry.model}`] !== undefined,
-  );
-
-  if (entries.length === 0 || !priced || total <= 0) {
-    return null;
-  }
-
+  // Always visible: $0.0000 before any usage or when prices are unknown.
   return (
     <div
-      className="flex items-center gap-1 text-xs text-bolt-elements-textSecondary whitespace-nowrap"
+      className="text-xs text-bolt-elements-item-contentDefault whitespace-nowrap"
       title="Estimated cost of this chat (from the models.dev catalog)"
     >
-      <div className="i-ph:currency-dollar text-sm" />
-      <span>${total.toFixed(4)}</span>
+      ${total.toFixed(4)}
     </div>
   );
 }
