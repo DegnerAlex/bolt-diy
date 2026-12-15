@@ -11,6 +11,29 @@ const MAX_RECOVERY_ATTEMPTS = 2;
 const MAX_RECOVERED_CALLS = 8;
 
 /** Recover complete JSON calls to available tools or retry once. Effects still use normal validation and approvals. */
+/*
+ * `{ ...wrapped, doStream }` must NOT be used to override doStream: the
+ * wrapped model is a Proxy over the provider model, and spread only copies
+ * own-enumerable properties — `provider` (a getter on the provider model) is
+ * lost, and the AI SDK then crashes with `Cannot read properties of undefined
+ * (reading 'split')` inside streamLanguageModelCall. Only the agent loop wraps
+ * the model, which is why only starter-builds and agent mode crashed.
+ */
+function overrideDoStream<T extends { doStream: (...args: never[]) => unknown }>(
+  normalized: T,
+  doStream: T['doStream'],
+): T {
+  return new Proxy(normalized, {
+    get(target, property, receiver) {
+      if (property === 'doStream') {
+        return doStream;
+      }
+
+      return Reflect.get(target, property, receiver);
+    },
+  });
+}
+
 export function withAgentToolCallRecovery(model: LanguageModel, onRetry: () => void) {
   if (typeof model === 'string') {
     return model;
@@ -18,172 +41,166 @@ export function withAgentToolCallRecovery(model: LanguageModel, onRetry: () => v
 
   const normalized = wrapLanguageModel({ model, middleware: [] });
 
-  return {
-    ...normalized,
-    doStream: async (params: Parameters<typeof normalized.doStream>[0]) => {
-      const choice = params.toolChoice;
+  return overrideDoStream(normalized, async (params: Parameters<typeof normalized.doStream>[0]) => {
+    const choice = params.toolChoice;
 
-      if (!choice || (choice.type !== 'required' && choice.type !== 'tool')) {
-        return normalized.doStream(params);
-      }
+    if (!choice || (choice.type !== 'required' && choice.type !== 'tool')) {
+      return normalized.doStream(params);
+    }
 
-      const cancellation = new AbortController();
+    const cancellation = new AbortController();
 
-      const abortSignal = params.abortSignal
-        ? AbortSignal.any([params.abortSignal, cancellation.signal])
-        : cancellation.signal;
+    const abortSignal = params.abortSignal
+      ? AbortSignal.any([params.abortSignal, cancellation.signal])
+      : cancellation.signal;
 
-      const initial = await normalized.doStream({ ...params, abortSignal });
-      type Part = Awaited<ReturnType<typeof normalized.doStream>>['stream'] extends ReadableStream<infer T> ? T : never;
+    const initial = await normalized.doStream({ ...params, abortSignal });
+    type Part = Awaited<ReturnType<typeof normalized.doStream>>['stream'] extends ReadableStream<infer T> ? T : never;
 
-      let reader: ReadableStreamDefaultReader<Part> | undefined;
-      let cancelled = false;
+    let reader: ReadableStreamDefaultReader<Part> | undefined;
+    let cancelled = false;
 
-      return {
-        ...initial,
-        stream: new ReadableStream<Part>({
-          async start(controller) {
-            let previousAttemptTruncated = false;
+    return {
+      ...initial,
+      stream: new ReadableStream<Part>({
+        async start(controller) {
+          let previousAttemptTruncated = false;
 
-            try {
-              for (let attempt = 0; attempt < MAX_RECOVERY_ATTEMPTS && !cancelled; attempt++) {
-                const requiredTool = choice.type === 'tool' ? `Call ${choice.toolName}.` : 'Call an available tool.';
+          try {
+            for (let attempt = 0; attempt < MAX_RECOVERY_ATTEMPTS && !cancelled; attempt++) {
+              const requiredTool = choice.type === 'tool' ? `Call ${choice.toolName}.` : 'Call an available tool.';
 
-                const retryGuidance = previousAttemptTruncated
-                  ? 'Your previous response reached the output limit before completing a tool call. Make one call with concise arguments and omit any preamble. For a large edit, make the first small, valid change in this call and finish the rest in later calls. Aim for about 10 lines of code in this call.'
-                  : 'Your previous response did not call a required tool.';
+              const retryGuidance = previousAttemptTruncated
+                ? 'Your previous response reached the output limit before completing a tool call. Make one call with concise arguments and omit any preamble. For a large edit, make the first small, valid change in this call and finish the rest in later calls. Aim for about 10 lines of code in this call.'
+                : 'Your previous response did not call a required tool.';
 
-                const correction = `${retryGuidance} ${requiredTool} Use the native tools interface and follow its input schema exactly. If native tool calling is unavailable, return only a complete JSON object of the form {"name":"<tool name>","parameters":{...}} with no surrounding explanation. Bolt can validate and recover that call.`;
+              const correction = `${retryGuidance} ${requiredTool} Use the native tools interface and follow its input schema exactly. If native tool calling is unavailable, return only a complete JSON object of the form {"name":"<tool name>","parameters":{...}} with no surrounding explanation. Bolt can validate and recover that call.`;
 
-                const retryPrompt =
-                  params.prompt[0]?.role === 'system'
-                    ? [
-                        { ...params.prompt[0], content: `${params.prompt[0].content}\n\n${correction}` },
-                        ...params.prompt.slice(1),
-                      ]
-                    : [{ role: 'system' as const, content: correction }, ...params.prompt];
+              const retryPrompt =
+                params.prompt[0]?.role === 'system'
+                  ? [
+                      { ...params.prompt[0], content: `${params.prompt[0].content}\n\n${correction}` },
+                      ...params.prompt.slice(1),
+                    ]
+                  : [{ role: 'system' as const, content: correction }, ...params.prompt];
 
-                const result: typeof initial =
-                  attempt === 0 ? initial : await normalized.doStream({ ...params, prompt: retryPrompt, abortSignal });
+              const result: typeof initial =
+                attempt === 0 ? initial : await normalized.doStream({ ...params, prompt: retryPrompt, abortSignal });
 
-                if (cancelled) {
-                  await result.stream.cancel();
-                  return;
-                }
-
-                reader = result.stream.getReader();
-
-                const buffered: Part[] = [];
-
-                let satisfied = false;
-                let failed = false;
-                let finished = false;
-
-                while (!cancelled) {
-                  const { done, value } = await reader.read();
-
-                  if (done) {
-                    break;
-                  }
-
-                  if (
-                    value.type === 'tool-call' &&
-                    (choice.type === 'required' || value.toolName === choice.toolName)
-                  ) {
-                    satisfied = true;
-                  }
-
-                  if (satisfied) {
-                    for (const part of buffered.splice(0)) {
-                      controller.enqueue(part);
-                    }
-                    controller.enqueue(value);
-                  } else {
-                    buffered.push(value);
-                  }
-
-                  failed ||= value.type === 'error';
-
-                  if (value.type === 'finish') {
-                    previousAttemptTruncated = value.finishReason.unified === 'length';
-                    finished = true;
-                    void reader.cancel().catch(() => undefined);
-                    break;
-                  }
-                }
-
-                reader.releaseLock();
-                reader = undefined;
-
-                if (cancelled) {
-                  return;
-                }
-
-                if (finished && !satisfied && !failed) {
-                  const text = buffered
-                    .filter((part) => part.type === 'text-delta')
-                    .map((part) => part.delta)
-                    .join('');
-
-                  const calls = recoverJsonToolCalls(text, params.tools, choice);
-                  const finish = buffered.find((part) => part.type === 'finish');
-
-                  if (calls.length && finish?.type === 'finish') {
-                    for (const part of buffered.filter(
-                      (part) => !part.type.startsWith('text-') && part.type !== 'finish',
-                    )) {
-                      controller.enqueue(part);
-                    }
-
-                    for (const call of calls) {
-                      controller.enqueue({
-                        type: 'tool-call',
-                        toolCallId: generateId(),
-                        toolName: call.name,
-                        input: JSON.stringify(call.input),
-                        providerMetadata: { bolt: { recoveredFromText: true } },
-                      });
-                    }
-                    controller.enqueue({
-                      ...finish,
-                      finishReason: { unified: 'tool-calls', raw: 'recovered-tool-calls' },
-                    });
-                    controller.close();
-
-                    return;
-                  }
-                }
-
-                if (attempt === 0 && finished && !satisfied && !failed) {
-                  onRetry();
-                  continue;
-                }
-
-                for (const part of buffered) {
-                  controller.enqueue(part);
-                }
-                controller.close();
-
+              if (cancelled) {
+                await result.stream.cancel();
                 return;
               }
-            } catch (error) {
-              void reader?.cancel(error).catch(() => undefined);
 
-              if (!cancelled) {
-                controller.enqueue({ type: 'error', error });
-                controller.close();
+              reader = result.stream.getReader();
+
+              const buffered: Part[] = [];
+
+              let satisfied = false;
+              let failed = false;
+              let finished = false;
+
+              while (!cancelled) {
+                const { done, value } = await reader.read();
+
+                if (done) {
+                  break;
+                }
+
+                if (value.type === 'tool-call' && (choice.type === 'required' || value.toolName === choice.toolName)) {
+                  satisfied = true;
+                }
+
+                if (satisfied) {
+                  for (const part of buffered.splice(0)) {
+                    controller.enqueue(part);
+                  }
+                  controller.enqueue(value);
+                } else {
+                  buffered.push(value);
+                }
+
+                failed ||= value.type === 'error';
+
+                if (value.type === 'finish') {
+                  previousAttemptTruncated = value.finishReason.unified === 'length';
+                  finished = true;
+                  void reader.cancel().catch(() => undefined);
+                  break;
+                }
               }
+
+              reader.releaseLock();
+              reader = undefined;
+
+              if (cancelled) {
+                return;
+              }
+
+              if (finished && !satisfied && !failed) {
+                const text = buffered
+                  .filter((part) => part.type === 'text-delta')
+                  .map((part) => part.delta)
+                  .join('');
+
+                const calls = recoverJsonToolCalls(text, params.tools, choice);
+                const finish = buffered.find((part) => part.type === 'finish');
+
+                if (calls.length && finish?.type === 'finish') {
+                  for (const part of buffered.filter(
+                    (part) => !part.type.startsWith('text-') && part.type !== 'finish',
+                  )) {
+                    controller.enqueue(part);
+                  }
+
+                  for (const call of calls) {
+                    controller.enqueue({
+                      type: 'tool-call',
+                      toolCallId: generateId(),
+                      toolName: call.name,
+                      input: JSON.stringify(call.input),
+                      providerMetadata: { bolt: { recoveredFromText: true } },
+                    });
+                  }
+                  controller.enqueue({
+                    ...finish,
+                    finishReason: { unified: 'tool-calls', raw: 'recovered-tool-calls' },
+                  });
+                  controller.close();
+
+                  return;
+                }
+              }
+
+              if (attempt === 0 && finished && !satisfied && !failed) {
+                onRetry();
+                continue;
+              }
+
+              for (const part of buffered) {
+                controller.enqueue(part);
+              }
+              controller.close();
+
+              return;
             }
-          },
-          async cancel(reason) {
-            cancelled = true;
-            cancellation.abort(reason);
-            await reader?.cancel(reason);
-          },
-        }),
-      };
-    },
-  };
+          } catch (error) {
+            void reader?.cancel(error).catch(() => undefined);
+
+            if (!cancelled) {
+              controller.enqueue({ type: 'error', error });
+              controller.close();
+            }
+          }
+        },
+        async cancel(reason) {
+          cancelled = true;
+          cancellation.abort(reason);
+          await reader?.cancel(reason);
+        },
+      }),
+    };
+  });
 }
 
 /**
@@ -262,116 +279,113 @@ export function withAgentStreamDeadlines(model: LanguageModel, limits = DEFAULT_
 
   const normalized = wrapLanguageModel({ model, middleware: [] });
 
-  return {
-    ...normalized,
-    doStream: async (params: Parameters<typeof normalized.doStream>[0]) => {
-      const attempt = new AbortController();
-      const signal = params.abortSignal ? AbortSignal.any([params.abortSignal, attempt.signal]) : attempt.signal;
-      const timeout = () => attempt.abort(new DOMException('Agent model response timed out.', 'TimeoutError'));
+  return overrideDoStream(normalized, async (params: Parameters<typeof normalized.doStream>[0]) => {
+    const attempt = new AbortController();
+    const signal = params.abortSignal ? AbortSignal.any([params.abortSignal, attempt.signal]) : attempt.signal;
+    const timeout = () => attempt.abort(new DOMException('Agent model response timed out.', 'TimeoutError'));
 
-      let idleTimer = setTimeout(timeout, limits.firstMs);
+    let idleTimer = setTimeout(timeout, limits.firstMs);
 
-      const attemptTimer = setTimeout(timeout, limits.attemptMs);
+    const attemptTimer = setTimeout(timeout, limits.attemptMs);
 
-      const cleanup = () => {
-        clearTimeout(idleTimer);
-        clearTimeout(attemptTimer);
-      };
+    const cleanup = () => {
+      clearTimeout(idleTimer);
+      clearTimeout(attemptTimer);
+    };
 
-      let abortHandler: () => void = () => undefined;
+    let abortHandler: () => void = () => undefined;
 
-      const aborted = new Promise<never>((_, reject) => {
-        abortHandler = () => reject(signal.reason);
+    const aborted = new Promise<never>((_, reject) => {
+      abortHandler = () => reject(signal.reason);
 
-        if (signal.aborted) {
-          abortHandler();
-        } else {
-          signal.addEventListener('abort', abortHandler, { once: true });
-        }
-      });
-      const release = () => {
-        cleanup();
-        signal.removeEventListener('abort', abortHandler);
-      };
+      if (signal.aborted) {
+        abortHandler();
+      } else {
+        signal.addEventListener('abort', abortHandler, { once: true });
+      }
+    });
+    const release = () => {
+      cleanup();
+      signal.removeEventListener('abort', abortHandler);
+    };
 
-      try {
-        const result = await Promise.race([normalized.doStream({ ...params, abortSignal: signal }), aborted]);
-        const reader = result.stream.getReader();
+    try {
+      const result = await Promise.race([normalized.doStream({ ...params, abortSignal: signal }), aborted]);
+      const reader = result.stream.getReader();
 
-        let finished = false;
+      let finished = false;
 
-        return {
-          ...result,
-          stream: new ReadableStream<
-            Awaited<ReturnType<typeof normalized.doStream>>['stream'] extends ReadableStream<infer T> ? T : never
-          >({
-            async pull(controller) {
-              if (finished) {
+      return {
+        ...result,
+        stream: new ReadableStream<
+          Awaited<ReturnType<typeof normalized.doStream>>['stream'] extends ReadableStream<infer T> ? T : never
+        >({
+          async pull(controller) {
+            if (finished) {
+              return;
+            }
+
+            try {
+              const { done, value } = await Promise.race([reader.read(), aborted]);
+
+              if (done) {
+                finished = true;
+                release();
+                reader.releaseLock();
+                controller.close();
+
                 return;
               }
 
-              try {
-                const { done, value } = await Promise.race([reader.read(), aborted]);
-
-                if (done) {
-                  finished = true;
-                  release();
-                  reader.releaseLock();
-                  controller.close();
-
-                  return;
-                }
-
-                // A completed attempt must not be replayed because its transport fails afterward.
-                if (value.type === 'finish') {
-                  finished = true;
-                  release();
-                  controller.enqueue(value);
-                  controller.close();
-                  void reader.cancel().catch(() => undefined);
-
-                  return;
-                }
-
-                if (
-                  ['text-delta', 'reasoning-delta', 'tool-input-start', 'tool-input-delta', 'tool-call'].includes(
-                    value.type,
-                  )
-                ) {
-                  clearTimeout(idleTimer);
-                  idleTimer = setTimeout(timeout, limits.idleMs);
-                }
-
-                controller.enqueue(value);
-              } catch (error) {
+              // A completed attempt must not be replayed because its transport fails afterward.
+              if (value.type === 'finish') {
                 finished = true;
                 release();
-                void reader.cancel(error).catch(() => undefined);
-                controller.enqueue({ type: 'error', error });
+                controller.enqueue(value);
                 controller.close();
+                void reader.cancel().catch(() => undefined);
+
+                return;
               }
-            },
-            async cancel(reason) {
+
+              if (
+                ['text-delta', 'reasoning-delta', 'tool-input-start', 'tool-input-delta', 'tool-call'].includes(
+                  value.type,
+                )
+              ) {
+                clearTimeout(idleTimer);
+                idleTimer = setTimeout(timeout, limits.idleMs);
+              }
+
+              controller.enqueue(value);
+            } catch (error) {
               finished = true;
-              attempt.abort(reason);
               release();
-              await reader.cancel(reason);
-            },
-          }),
-        };
-      } catch (error) {
-        release();
-        return {
-          stream: new ReadableStream({
-            start(controller) {
-              controller.enqueue({ type: 'error' as const, error });
+              void reader.cancel(error).catch(() => undefined);
+              controller.enqueue({ type: 'error', error });
               controller.close();
-            },
-          }),
-        };
-      }
-    },
-  };
+            }
+          },
+          async cancel(reason) {
+            finished = true;
+            attempt.abort(reason);
+            release();
+            await reader.cancel(reason);
+          },
+        }),
+      };
+    } catch (error) {
+      release();
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'error' as const, error });
+            controller.close();
+          },
+        }),
+      };
+    }
+  });
 }
 
 /** The SDK buffers tool inputs until an attempt succeeds, preserving earlier steps on retry. */

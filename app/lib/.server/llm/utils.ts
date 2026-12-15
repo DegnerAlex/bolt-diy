@@ -127,3 +127,45 @@ export function extractCurrentContext(
 
   return { summary, codeContext };
 }
+
+export interface ModelUnitPricing {
+  /** USD per 1M input (prompt) tokens. */
+  input: number;
+
+  /** USD per 1M output (completion) tokens. */
+  output: number;
+}
+
+/**
+ * Parse `OPENAI_LIKE_API_PRICES=model-id:input/output;other-model:input/output`
+ * (USD per 1M tokens). Custom OpenAILike endpoints are absent from public
+ * pricing catalogs, so the deployment owner states the prices explicitly and
+ * the values travel with the usage part to the client's cost counter.
+ */
+export function parseOpenAILikePrices(raw: string | undefined): Record<string, ModelUnitPricing> {
+  if (!raw) {
+    return {};
+  }
+
+  const prices: Record<string, ModelUnitPricing> = {};
+
+  for (const entry of raw.split(';')) {
+    const trimmed = entry.trim();
+
+    if (!trimmed) {
+      continue;
+    }
+
+    const modelId = trimmed.slice(0, trimmed.lastIndexOf(':'));
+    const ratePart = trimmed.slice(trimmed.lastIndexOf(':') + 1);
+    const [input, output] = ratePart.split('/').map((value) => Number.parseFloat(value));
+
+    if (!modelId || !Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) {
+      continue;
+    }
+
+    prices[modelId] = { input, output };
+  }
+
+  return prices;
+}

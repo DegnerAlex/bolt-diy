@@ -5,6 +5,7 @@ import { ClientOnly } from 'remix-utils/client-only';
 import { APIKeyManager } from './APIKeyManager';
 import { AttachmentMenu } from './AttachmentMenu';
 import styles from './BaseChat.module.scss';
+import { ChatCost } from './ChatCost';
 import FilePreview from './FilePreview';
 import { ScreenshotStateManager } from './ScreenshotStateManager';
 import { SendButton } from './SendButton.client';
@@ -15,6 +16,7 @@ import { ModelSelector } from '~/components/chat/ModelSelector';
 import { SpeechRecognitionButton } from '~/components/chat/SpeechRecognition';
 import { IconButton } from '~/components/ui/IconButton';
 import type { ElementInfo } from '~/components/workbench/Inspector';
+import type { AnyMessage } from '~/lib/persistence/messageMigration';
 import { isGitHubConnected } from '~/lib/stores/githubConnection';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
@@ -44,6 +46,7 @@ const McpTools = React.lazy(() => import('./MCPTools').then((module) => ({ defau
 interface ChatBoxProps {
   isModelSettingsCollapsed: boolean;
   setIsModelSettingsCollapsed: (collapsed: boolean) => void;
+  messages?: AnyMessage[];
   provider: any;
   providerList: any[];
   modelList: any[];
@@ -530,6 +533,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               )}
               <div className={`i-ph:caret-${props.isModelSettingsCollapsed ? 'right' : 'down'} text-lg`} />
             </IconButton>
+            <ChatCost messages={props.messages ?? []} />
           </div>
           {props.qrModalOpen && (
             <React.Suspense fallback={null}>

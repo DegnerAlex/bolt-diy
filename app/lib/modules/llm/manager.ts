@@ -157,9 +157,11 @@ export class LLMManager {
     const dynamicModelKeys = dynamicModelsFlat.map((d) => `${d.name}-${d.provider}`);
     const filteredStaticModels = staticModels.filter((m) => !dynamicModelKeys.includes(`${m.name}-${m.provider}`));
 
-    // Combine static and dynamic models
+    /*
+     * Combine static and dynamic models. Keep the provider's own order
+     * (explicit env config first) instead of sorting alphabetically.
+     */
     const modelList = [...dynamicModelsFlat, ...filteredStaticModels];
-    modelList.sort((a, b) => a.name.localeCompare(b.name));
     this._modelList = modelList;
 
     return modelList;
@@ -228,9 +230,42 @@ export class LLMManager {
     const dynamicModelsName = dynamicModels.map((d) => d.name);
     const filteredStaticList = staticModels.filter((m) => !dynamicModelsName.includes(m.name));
     const modelList = [...dynamicModels, ...filteredStaticList];
-    modelList.sort((a, b) => a.name.localeCompare(b.name));
 
-    return modelList;
+    return this._prioritizeConfiguredModels(provider, modelList, serverEnv);
+  }
+
+  /**
+   * Owner-configured model list override (`<PROVIDER>_API_MODELS=model:limit;…`
+   * or the provider's `config.modelsKey`): listed models come first in the
+   * listed order — the first one becomes the default pick — the rest of the
+   * provider's models follow.
+   */
+  private _prioritizeConfiguredModels(
+    provider: BaseProvider,
+    modelList: ModelInfo[],
+    serverEnv?: Record<string, string>,
+  ): ModelInfo[] {
+    const modelsKey = provider.config?.modelsKey ?? `${provider.name.toUpperCase()}_API_MODELS`;
+    const modelsEnv = serverEnv?.[modelsKey] ?? (typeof process !== 'undefined' ? process.env?.[modelsKey] : undefined);
+
+    if (!modelsEnv) {
+      return modelList;
+    }
+
+    const requested = modelsEnv
+      .split(';')
+      .map((entry) => entry.trim().split(':')[0]?.trim())
+      .filter(Boolean) as string[];
+
+    if (requested.length === 0) {
+      return modelList;
+    }
+
+    const requestedSet = new Set(requested);
+    const prioritized = requested.flatMap((name) => modelList.filter((model) => model.name === name));
+    const rest = modelList.filter((model) => !requestedSet.has(model.name));
+
+    return [...prioritized, ...rest];
   }
   getStaticModelListFromProvider(providerArg: BaseProvider) {
     const provider = this._providers.get(providerArg.name);

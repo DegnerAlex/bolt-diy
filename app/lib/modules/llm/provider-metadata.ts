@@ -839,6 +839,24 @@ export const PROVIDER_METADATA = {
 
     staticModels: [],
   },
+  DigitalOcean: {
+    name: 'DigitalOcean',
+
+    getApiKeyLink: 'https://cloud.digitalocean.com/account/api/tokens',
+
+    labelForGetApiKey: 'Get DigitalOcean API Token',
+
+    icon: 'i-ph:cloud-arrow-down',
+
+    config: {
+      baseUrlKey: 'DIGITALOCEAN_API_BASE_URL',
+      baseUrl: 'https://inference.digitalocean.com/v1',
+      apiTokenKey: 'DIGITALOCEAN_API_KEY',
+      modelsKey: 'DIGITALOCEAN_API_MODELS',
+    },
+
+    staticModels: [],
+  },
   OpenAILike: {
     name: 'OpenAILike',
 
@@ -847,6 +865,7 @@ export const PROVIDER_METADATA = {
     config: {
       baseUrlKey: 'OPENAI_LIKE_API_BASE_URL',
       apiTokenKey: 'OPENAI_LIKE_API_KEY',
+      modelsKey: 'OPENAI_LIKE_API_MODELS',
     },
 
     staticModels: [],

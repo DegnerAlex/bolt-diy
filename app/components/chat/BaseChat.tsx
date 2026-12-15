@@ -30,6 +30,7 @@ const LazyWorkbench = lazy(() =>
 );
 
 import { StickToBottom, useStickToBottomContext } from '~/lib/hooks';
+import { useSettings } from '~/lib/hooks/useSettings';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -256,6 +257,54 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           });
       }
     }, [providerList]);
+
+    /*
+     * Catalog-driven providers (DigitalOcean, OpenAILike, …) resolve their
+     * models server-side without requiring the provider to be enabled in
+     * Settings: pull the list the moment the provider is picked, so the
+     * dropdown is never empty. The server caches the catalog, so this is
+     * cheap; per-provider entries are replaced on merge.
+     */
+    const loadProviderModels = async (providerName: string): Promise<ModelInfo[]> => {
+      let providerModels: ModelInfo[] = [];
+
+      try {
+        const response = await fetch(`/api/models/${encodeURIComponent(providerName)}`);
+        const data = await response.json();
+        providerModels = (data as { modelList: ModelInfo[] }).modelList;
+      } catch (error) {
+        console.error('Error loading dynamic models for:', providerName, error);
+      }
+
+      setModelList((prevModels) => {
+        const otherModels = prevModels.filter((model) => model.provider !== providerName);
+        return [...otherModels, ...providerModels];
+      });
+
+      return providerModels;
+    };
+
+    const { providers: providerSettingsMap } = useSettings();
+
+    const handleProviderChange = (newProvider: ProviderInfo) => {
+      setProvider?.(newProvider);
+
+      void (async () => {
+        const models = await loadProviderModels(newProvider.name);
+
+        /*
+         * Prefer the model configured in Settings for this provider; otherwise
+         * its first available model. Keeping the previous model would leave the
+         * selector pointing at a model that does not exist on the new provider.
+         */
+        const defaultModel = providerSettingsMap[newProvider.name]?.settings.defaultModel;
+        const nextModel = models.find((model) => model.name === defaultModel) ?? models[0];
+
+        if (nextModel) {
+          setModel?.(nextModel.name);
+        }
+      })();
+    };
 
     const onApiKeysChange = async (providerName: string, apiKey: string) => {
       const newApiKeys = { ...apiKeys, [providerName]: apiKey };
@@ -484,10 +533,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 {chatMode === 'build' && <ToolApprovalTray messages={messages} addToolOutput={addToolOutput} />}
                 {incomingProgressAnnotations && <ProgressCompilation data={incomingProgressAnnotations} />}
                 <ChatBox
+                  messages={messages}
                   isModelSettingsCollapsed={isModelSettingsCollapsed}
                   setIsModelSettingsCollapsed={setIsModelSettingsCollapsed}
                   provider={provider}
-                  setProvider={setProvider}
+                  setProvider={handleProviderChange}
                   providerList={providerList || (PROVIDER_LIST as ProviderInfo[])}
                   model={model}
                   setModel={setModel}

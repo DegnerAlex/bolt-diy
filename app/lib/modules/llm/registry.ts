@@ -3,6 +3,7 @@ import AnthropicProvider from './providers/anthropic';
 import CerebrasProvider from './providers/cerebras';
 import CohereProvider from './providers/cohere';
 import DeepseekProvider from './providers/deepseek';
+import DigitalOceanProvider from './providers/digitalocean';
 import FireworksProvider from './providers/fireworks';
 import GithubProvider from './providers/github';
 import GoogleProvider from './providers/google';
@@ -34,6 +35,7 @@ export {
   MistralProvider,
   MoonshotProvider,
   OllamaProvider,
+  DigitalOceanProvider,
   OpenAIProvider,
   OpenRouterProvider,
   OpenAILikeProvider,

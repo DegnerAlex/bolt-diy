@@ -7,6 +7,7 @@ import { createChatFromMessages, getMessagesByUrlIdRaw, setSnapshot } from '~/li
 import { createMessage } from '~/lib/persistence/messageMigration';
 import type { FileMap } from '~/lib/stores/files';
 import { STARTER_TEMPLATES, WORK_DIR } from '~/utils/constants';
+import { createOpenspecSkeletonFileMap } from '~/utils/openspec';
 import { getTemplates } from '~/utils/selectStarterTemplate';
 
 export function StarterTemplateImport() {
@@ -90,6 +91,9 @@ export function StarterTemplateImport() {
 
           snapshotFiles[filePath] = { type: 'file', content: file.content, isBinary: false };
         }
+
+        // Every project starts with the OpenSpec scaffolding in place
+        Object.assign(snapshotFiles, createOpenspecSkeletonFileMap(template.label));
 
         await setSnapshot(db, chat.id, {
           chatIndex: assistantMessage.id!,

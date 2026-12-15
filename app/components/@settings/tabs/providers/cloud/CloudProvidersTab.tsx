@@ -133,6 +133,58 @@ const CloudProvidersTab = () => {
     [settings],
   );
 
+  /*
+   * Auto-selected model when the provider is picked in the chat. The list is
+   * loaded from the same server endpoint the chat model selector uses.
+   */
+  const [providerModels, setProviderModels] = useState<Record<string, Array<{ name: string; label: string }>>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+
+    for (const provider of filteredProviders) {
+      if (
+        !provider.settings.enabled ||
+        !URL_CONFIGURABLE_PROVIDERS.includes(provider.name) ||
+        providerModels[provider.name]
+      ) {
+        continue;
+      }
+
+      void (async () => {
+        try {
+          const response = await fetch(`/api/models/${encodeURIComponent(provider.name)}`);
+          const data = (await response.json()) as { modelList: Array<{ name: string; label: string }> };
+
+          if (!cancelled) {
+            setProviderModels((current) => ({ ...current, [provider.name]: data.modelList }));
+          }
+        } catch {
+          // The select simply stays empty; the user can still type nothing.
+        }
+      })();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [filteredProviders, providerModels]);
+
+  const handleDefaultModelChange = useCallback(
+    (provider: IProviderConfig, modelId: string) => {
+      const defaultModel = modelId || undefined;
+
+      settings.updateProviderSettings(provider.name, { ...provider.settings, defaultModel });
+
+      logStore.logProvider(`Default model set for ${provider.name}`, { provider: provider.name, defaultModel });
+
+      if (defaultModel) {
+        toast.success(`${provider.name} default model: ${defaultModel}`);
+      }
+    },
+    [settings],
+  );
+
   return (
     <div className="space-y-6">
       <motion.div
@@ -284,6 +336,31 @@ const CloudProvidersTab = () => {
                           </div>
                         </div>
                       )}
+
+                      {/*
+                       * Auto-selected in the chat when this provider is picked.
+                       * Rendered for every enabled URL-configurable provider.
+                       */}
+                      <div className="flex items-center gap-2 mt-3">
+                        <div className="i-ph:star text-sm text-bolt-elements-textSecondary shrink-0" />
+                        <select
+                          value={provider.settings.defaultModel ?? ''}
+                          onChange={(e) => handleDefaultModelChange(provider, e.target.value)}
+                          className={classNames(
+                            'flex-1 px-3 py-1.5 rounded-lg text-sm',
+                            'bg-bolt-elements-background-depth-3 border border-bolt-elements-borderColor',
+                            'text-bolt-elements-textPrimary focus:outline-none focus:ring-2 focus:ring-purple-500/30',
+                            'transition-all duration-200',
+                          )}
+                        >
+                          <option value="">Default model: auto (first available)</option>
+                          {(providerModels[provider.name] ?? []).map((model) => (
+                            <option key={model.name} value={model.name}>
+                              {model.label || model.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </motion.div>
                   )}
                 </div>

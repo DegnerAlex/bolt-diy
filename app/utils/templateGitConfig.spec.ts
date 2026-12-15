@@ -167,7 +167,10 @@ describe('getTemplates', () => {
         const template = await getTemplates('test-starter');
         const actions = Array.from(template!.assistantMessage.matchAll(/filePath="([^"]+)"/g), ([, path]) => path);
 
-        expect(actions).toEqual(names.map((name) => `.git${name}`));
+        // The OpenSpec scaffolding is appended to every starter: filter it out
+        expect(actions.filter((path) => !path.startsWith('openspec/') && path !== 'AGENTS.md')).toEqual(
+          names.map((name) => `.git${name}`),
+        );
       }),
     );
   });

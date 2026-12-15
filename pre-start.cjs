@@ -20,6 +20,10 @@ console.log(`
          ⚡️  Welcome  ⚡️
 ★═══════════════════════════════════════★
 `);
+
+// Provider keys from .env/.env.local must reach the dev worker (see header).
+require('./scripts/sync-dev-vars.cjs');
+
 console.log('📍 Current Version Tag:', `v${commitJson.version}`);
 console.log('📍 Current Commit Version:', commitJson.hash);
 console.log('  Please wait until the URL appears here');

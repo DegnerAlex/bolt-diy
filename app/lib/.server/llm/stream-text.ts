@@ -7,6 +7,7 @@ import { createFilesContext, extractPropertiesFromMessage } from './utils';
 import { toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
 import { PromptLibrary } from '~/lib/common/prompt-library';
 import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
+import { OPENSPEC_WORKFLOW_SECTION } from '~/lib/common/prompts/openspec-workflow';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { DEFAULT_PROVIDER_NAME } from '~/lib/modules/llm/provider-metadata';
@@ -227,6 +228,9 @@ export async function streamText(props: {
   // Inject workstyle commentary guidance for build mode
   if (chatMode === 'build') {
     systemPrompt = withDevelopmentCommentaryWorkstyle(systemPrompt);
+
+    // Spec-driven workflow for the generated project (OpenSpec conventions)
+    systemPrompt += `\n\n${OPENSPEC_WORKFLOW_SECTION}`;
   }
 
   if (chatMode === 'build' && agentMode && !options?.prepareStep) {
