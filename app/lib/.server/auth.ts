@@ -13,12 +13,13 @@
  *
  * Deployment notes:
  * - `react-router dev`: put the password in `.env.local` — dotenv loads it into
- *   the build and the `ssr` environment `define` (see `vite.config.ts`) bakes
+ *   the build and the `ssr-auth-define` transform (see `vite.config.ts`) bakes
  *   it into the server bundle.
  * - Docker (`vite preview` / workerd): the worker receives **no** runtime env
- *   bindings, so the password must be present at image build time — put it in
- *   `.env.local` before `docker build`, or pass
- *   `--build-arg ACCESS_PASSWORD=...` (see `Dockerfile`).
+ *   bindings from the container — the `dockerstart` script
+ *   (`scripts/docker-start.cjs`) bridges this by injecting
+ *   `ACCESS_PASSWORD` / `DISABLE_AUTH` from the container env into the
+ *   built `build/server/wrangler.json` before the server starts.
  * - Cloudflare Workers: `wrangler secret put ACCESS_PASSWORD` (runtime
  *   bindings take precedence over the baked value).
  */

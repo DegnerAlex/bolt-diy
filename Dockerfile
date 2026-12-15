@@ -52,9 +52,14 @@ ENV WRANGLER_SEND_METRICS=false \
     DEFAULT_NUM_CTX=${DEFAULT_NUM_CTX} \
     RUNNING_IN_DOCKER=true
 
-# Access-gate password for the frontend (optional). The workerd preview server
-# used at runtime receives no env bindings, so the password is baked into the
-# server bundle at build time. Leave empty to keep the app public.
+# Access-gate password for the frontend (optional). Leave empty to keep the
+# app public.
+#
+# Runtime (`docker run -e ACCESS_PASSWORD=...`, docker-compose env) works: the
+# `dockerstart` script injects container env into the built Worker config
+# before starting the preview server (see scripts/docker-start.cjs).
+# Build-time (`--build-arg ACCESS_PASSWORD=...`) also works as a fallback —
+# the value is baked into the server bundle, and runtime env wins.
 # docker build --build-arg ACCESS_PASSWORD=... (avoid putting it in shell history)
 ARG ACCESS_PASSWORD
 ARG DISABLE_AUTH

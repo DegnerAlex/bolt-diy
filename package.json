@@ -37,7 +37,7 @@
     "lint": "eslint --cache --cache-location ./node_modules/.cache/eslint app",
     "lint:fix": "npm run lint -- --fix && prettier app --write",
     "start": "vite preview --host :: --port 5173 --strictPort",
-    "dockerstart": "vite preview --host 0.0.0.0 --port 5173 --strictPort",
+    "dockerstart": "node scripts/docker-start.cjs",
     "dockerrun": "docker run -it -d --name bolt-ai-live -p 5173:5173 --env-file .env.local bolt-ai",
     "dockerbuild:prod": "docker build -t bolt-ai:production -t bolt-ai:latest --target bolt-ai-production .",
     "dockerbuild": "docker build -t bolt-ai:development -t bolt-ai:latest --target development .",
