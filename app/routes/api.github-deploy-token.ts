@@ -14,6 +14,15 @@ import { withSecurity } from '~/lib/security';
  */
 async function githubDeployTokenLoader({ request, context }: { request: Request; context: any }) {
   try {
+    /*
+     * This endpoint hands the server's GitHub token to the browser, which is
+     * only acceptable for self-hosted, single-user deployments. It can be
+     * turned off with GITHUB_DEPLOY_TOKEN_EXPORT=false.
+     */
+    if (process.env.GITHUB_DEPLOY_TOKEN_EXPORT === 'false') {
+      return Response.json({ error: 'GitHub token export is disabled' }, { status: 403 });
+    }
+
     const cookieHeader = request.headers.get('Cookie');
     const apiKeys = getApiKeysFromCookie(cookieHeader);
 

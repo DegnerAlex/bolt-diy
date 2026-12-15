@@ -64,6 +64,9 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
       if (importChat) {
         const { files: fileContents, skipped: skippedFiles } = buildImportFiles(data, {
           importBinaries: importSettings.importBinaries,
+          limitsEnabled: importSettings.limitsEnabled,
+          maxFileSize: importSettings.maxFileSize,
+          maxTotalSize: importSettings.maxTotalSize,
         });
 
         const commands = await detectProjectCommands(

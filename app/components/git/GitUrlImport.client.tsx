@@ -41,6 +41,9 @@ export function GitUrlImport() {
         if (importChat) {
           const { files: fileContents } = buildImportFiles(data, {
             importBinaries: importSettings.importBinaries,
+            limitsEnabled: importSettings.limitsEnabled,
+            maxFileSize: importSettings.maxFileSize,
+            maxTotalSize: importSettings.maxTotalSize,
           });
 
           const commands = await detectProjectCommands(fileContents);
