@@ -109,7 +109,7 @@ export function ChatCost({ messages }: ChatCostProps) {
   // Always visible: $0.0000 before any usage or when prices are unknown.
   return (
     <div
-      className="text-xs text-bolt-elements-item-contentDefault whitespace-nowrap"
+      className="ml-auto text-xs text-bolt-elements-item-contentDefault whitespace-nowrap"
       title="Estimated cost of this chat (from the models.dev catalog)"
     >
       ${total.toFixed(4)}
