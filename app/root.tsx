@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react';
 import tailwindReset from '@unocss/reset/tailwind-compat.css?url';
 import { useEffect } from 'react';
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, type LinksFunction } from 'react-router';
+
 import { cssTransition, ToastContainer } from 'react-toastify';
 
 import reactToastifyStyles from 'react-toastify/dist/ReactToastify.css?url';
@@ -14,6 +15,16 @@ const toastAnimation = cssTransition({
 });
 
 const interStylesheet = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap';
+
+/*
+ * Root middleware runs for every route match (pages and API endpoints alike),
+ * before loaders and actions. It enforces the optional access gate
+ * (`ACCESS_PASSWORD`); see `app/lib/.server/auth.ts`.
+ *
+ * `middleware` is a server-only export, so the `.server` import above is
+ * stripped from the client bundle along with it.
+ */
+export const middleware = [authMiddleware];
 
 export const links: LinksFunction = () => [
   {
@@ -141,6 +152,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 import { PerformanceMonitor } from './components/debug/PerformanceMonitor';
+import { authMiddleware } from './lib/.server/auth';
 import { journeys, observeWebVitals } from './lib/performance/metrics';
 import { prebootWebContainer } from './lib/performance/webcontainer-optimizer';
 import { logStore } from './lib/stores/logs';
