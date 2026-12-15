@@ -6,7 +6,7 @@ export function useSelectorMenu(resetFocusOn?: boolean) {
   const [isOpen, setIsOpen] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const optionsRef = useRef<(HTMLDivElement | HTMLButtonElement | null)[]>([]);
+  const optionsRef = useRef<(HTMLDivElement | null)[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
