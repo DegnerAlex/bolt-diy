@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { data, Form, redirect, useActionData, useNavigation, useSearchParams } from 'react-router';
 
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from 'react-router';
@@ -80,11 +80,6 @@ export default function LoginPage() {
   const [searchParams] = useSearchParams();
   const redirectTo = searchParams.get('redirectTo') ?? '/';
   const inputRef = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState<string | undefined>(actionData?.error);
-
-  useEffect(() => {
-    setError(actionData?.error);
-  }, [actionData]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -113,10 +108,9 @@ export default function LoginPage() {
             required
             placeholder="Access password"
             className="w-full"
-            onChange={() => setError(undefined)}
           />
 
-          {error && <p className="mt-2 text-sm text-bolt-elements-icon-error">{error}</p>}
+          {actionData?.error && <p className="mt-2 text-sm text-bolt-elements-icon-error">{actionData.error}</p>}
 
           <Button type="submit" className="mt-4 w-full" disabled={submitting}>
             {submitting ? 'Checking…' : 'Sign in'}

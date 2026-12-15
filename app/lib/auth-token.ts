@@ -14,9 +14,14 @@
  * is exactly the trust model of this single shared-password gate.
  */
 
-import { SESSION_COOKIE, SESSION_TOKEN_PURPOSE, TOKEN_VERSION } from './auth-token-shared';
+/** Name of the cookie that carries the session token. */
+export const SESSION_COOKIE = 'bolt.session';
 
-export { SESSION_COOKIE, SESSION_TOKEN_PURPOSE, TOKEN_VERSION };
+/** Versioned purpose string baked into the HMAC; bump to invalidate all sessions. */
+const TOKEN_VERSION = 'bolt.diy.session.v1';
+
+/** The message the HMAC key signs. */
+const SESSION_TOKEN_PURPOSE = `${TOKEN_VERSION}.session`;
 
 const encoder = new TextEncoder();
 

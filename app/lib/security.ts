@@ -1,7 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 
-import { getSessionTokenFromRequest, verifySessionToken } from '~/lib/auth-token';
-
 // Rate limiting store (in-memory for serverless environments)
 const rateLimitStore = new Map<string, { count: number; resetTime: number }>();
 
@@ -315,49 +313,11 @@ export function sanitizeErrorMessage(error: unknown, isDevelopment = false): str
 }
 
 /**
- * Check the `requireAuth` option of `withSecurity`.
- *
- * Reads the gate configuration from the Cloudflare env bindings attached to the
- * request context (with `process.env` as a fallback), so no `.server` module is
- * imported — `security.ts` is part of the client bundle via CodeBlock/DiffView,
- * and the token helpers in `~/lib/auth-token` are deliberately isomorphic.
- *
- * When the gate is off (no `ACCESS_PASSWORD`, or `DISABLE_AUTH=true`), requests
- * are authorized, matching the root middleware's behavior.
- */
-async function isRequestAuthorized(request: Request, context: unknown): Promise<boolean> {
-  const env = (context as { cloudflare?: { env?: Record<string, unknown> } } | undefined)?.cloudflare?.env;
-
-  const readVar = (name: string): string | undefined => {
-    if (env && typeof env === 'object' && name in env) {
-      return String(env[name]);
-    }
-
-    return typeof process !== 'undefined' ? process.env[name] : undefined;
-  };
-
-  if (readVar('DISABLE_AUTH') === 'true') {
-    return true;
-  }
-
-  const password = readVar('ACCESS_PASSWORD');
-
-  if (!password) {
-    return true;
-  }
-
-  const token = getSessionTokenFromRequest(request);
-
-  return token !== undefined && verifySessionToken(token, password);
-}
-
-/**
  * Security wrapper for API routes
  */
 export function withSecurity<T extends (args: ActionFunctionArgs | LoaderFunctionArgs) => Promise<Response>>(
   handler: T,
   options: {
-    requireAuth?: boolean;
     rateLimit?: boolean;
     allowedMethods?: string[];
   } = {},
@@ -392,17 +352,6 @@ export function withSecurity<T extends (args: ActionFunctionArgs | LoaderFunctio
       return new Response('Method not allowed', {
         status: 405,
         headers: createSecurityHeaders(request),
-      });
-    }
-
-    // Enforce the access gate when the route opted in
-    if (options.requireAuth && !(await isRequestAuthorized(request, args.context))) {
-      return new Response(JSON.stringify({ error: true, message: 'Unauthorized' }), {
-        status: 401,
-        headers: {
-          ...createSecurityHeaders(request),
-          'Content-Type': 'application/json',
-        },
       });
     }
 

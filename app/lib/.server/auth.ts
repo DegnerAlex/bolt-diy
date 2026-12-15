@@ -27,7 +27,6 @@
 import type { MiddlewareFunction } from 'react-router';
 
 import {
-  SESSION_COOKIE,
   createLogoutCookieHeader,
   createSessionCookieHeader,
   getSessionTokenFromRequest,
@@ -42,8 +41,6 @@ import {
  *   it leaks no configuration, only a timestamp.
  */
 const PUBLIC_PATHS = new Set(['/login', '/api/health']);
-
-export { SESSION_COOKIE };
 
 export interface AuthConfig {
   /** Whether the gate is active. */
@@ -123,23 +120,16 @@ function isApiPath(pathname: string): boolean {
  * Single-fetch data requests address routes as `<route>.data`
  * (e.g. `/login.data` for the login page).
  */
+/**
+ * Single-fetch data requests address routes as `<route>.data`
+ * (e.g. `/login.data` for the login page).
+ */
 export function stripDataRequestSuffix(pathname: string): string {
   return pathname.endsWith('.data') ? pathname.slice(0, -'.data'.length) : pathname;
 }
 
 function isDataRequest(pathname: string): boolean {
   return pathname.endsWith('.data');
-}
-
-/**
- * Bound the redirectTo parameter: an unauthenticated visitor whose request
- * already carries a huge query (e.g. from a previous redirect loop) must not
- * have that size carried into the login URL.
- */
-const MAX_REDIRECT_LENGTH = 256;
-
-function capRedirectTarget(target: string): string {
-  return target.length <= MAX_REDIRECT_LENGTH ? target : '/';
 }
 
 /**
@@ -172,10 +162,10 @@ export async function isRequestAuthenticated(request: Request, env: unknown): Pr
  * Only in-app redirect targets are honored after login, and only small ones —
  * a bloated redirectTo (see the middleware redirect-loop comment) is dropped.
  */
-const MAX_SAFE_REDIRECT_LENGTH = 256;
+const MAX_REDIRECT_LENGTH = 256;
 
 export function safeRedirectTarget(raw: FormDataEntryValue | string | null | undefined, fallback = '/'): string {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_SAFE_REDIRECT_LENGTH) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_REDIRECT_LENGTH) {
     return fallback;
   }
 
@@ -223,9 +213,8 @@ export function createLogoutCookie(request: Request): string {
  */
 export const authMiddleware: MiddlewareFunction<Response> = async ({ request, context }, next) => {
   const url = new URL(request.url);
-  const basePath = stripDataRequestSuffix(url.pathname);
 
-  if (isPublicPath(basePath)) {
+  if (isPublicPath(url.pathname)) {
     return next();
   }
 
@@ -248,7 +237,7 @@ export const authMiddleware: MiddlewareFunction<Response> = async ({ request, co
    * produced a self-perpetuating redirect loop whose target grew (and was
    * re-encoded) on every round trip until request headers overflowed (431).
    */
-  if (isApiPath(basePath) || isDataRequest(url.pathname)) {
+  if (isApiPath(url.pathname) || isDataRequest(url.pathname)) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
@@ -257,7 +246,7 @@ export const authMiddleware: MiddlewareFunction<Response> = async ({ request, co
 
   const loginUrl = new URL('/login', url);
 
-  loginUrl.searchParams.set('redirectTo', capRedirectTarget(`${basePath}${url.search}`));
+  loginUrl.searchParams.set('redirectTo', safeRedirectTarget(`${stripDataRequestSuffix(url.pathname)}${url.search}`));
 
   return new Response(null, { status: 302, headers: { Location: loginUrl.toString() } });
 };
