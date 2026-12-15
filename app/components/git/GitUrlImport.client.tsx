@@ -1,5 +1,5 @@
 import { generateId, type UIMessage } from 'ai';
-import ignore from 'ignore';
+import { useStore } from '@nanostores/react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
@@ -10,37 +10,18 @@ import { LoadingOverlay } from '~/components/ui/LoadingOverlay';
 import { useGit } from '~/lib/hooks/useGit';
 import { useChatHistory } from '~/lib/persistence';
 import { createMessage } from '~/lib/persistence/messageMigration';
+import { githubConnection } from '~/lib/stores/github';
+import { gitImportSettings } from '~/lib/stores/gitImportSettings';
 import { createCommandsMessage, detectProjectCommands, escapeBoltTags } from '~/utils/projectCommands';
+import { buildImportFiles } from '~/utils/git-import';
 
-const IGNORE_PATTERNS = [
-  'node_modules/**',
-  '.git/**',
-  '.github/**',
-  '.vscode/**',
-  '**/*.jpg',
-  '**/*.jpeg',
-  '**/*.png',
-  'dist/**',
-  'build/**',
-  '.next/**',
-  'coverage/**',
-  '.cache/**',
-  '.vscode/**',
-  '.idea/**',
-  '**/*.log',
-  '**/.DS_Store',
-  '**/npm-debug.log*',
-  '**/yarn-debug.log*',
-  '**/yarn-error.log*',
-
-  // Include this so npm install runs much faster '**/*lock.json',
-  '**/*lock.yaml',
-];
 
 export function GitUrlImport() {
   const [searchParams] = useSearchParams();
   const { ready: historyReady, importChat } = useChatHistory();
   const { ready: gitReady, gitClone } = useGit();
+  const githubConnectionState = useStore(githubConnection);
+  const importSettings = useStore(gitImportSettings);
   const [imported, setImported] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -50,25 +31,20 @@ export function GitUrlImport() {
     }
 
     if (repoUrl) {
-      const ig = ignore().add(IGNORE_PATTERNS);
-
       try {
-        const { workdir, data } = await gitClone(repoUrl);
+        // The GitHub connection token (Settings > Connections) authenticates
+        // private repositories without an interactive prompt.
+        const { workdir, data } = await gitClone(repoUrl, {
+          token: githubConnectionState?.token || undefined,
+        });
 
         if (importChat) {
-          const filePaths = Object.keys(data).filter((filePath) => !ig.ignores(filePath));
-          const textDecoder = new TextDecoder('utf-8');
-
-          const fileContents = filePaths
-            .map((filePath) => {
-              const { data: content, encoding } = data[filePath];
-              return {
-                path: filePath,
-                content:
-                  encoding === 'utf8' ? content : content instanceof Uint8Array ? textDecoder.decode(content) : '',
-              };
-            })
-            .filter((f) => f.content);
+          const { files: fileContents } = buildImportFiles(data, {
+            importBinaries: importSettings.importBinaries,
+            limitsEnabled: importSettings.limitsEnabled,
+            maxFileSize: importSettings.maxFileSize,
+            maxTotalSize: importSettings.maxTotalSize,
+          });
 
           const commands = await detectProjectCommands(fileContents);
           const commandsMessage = createCommandsMessage(commands);
@@ -81,8 +57,8 @@ export function GitUrlImport() {
 ${fileContents
   .map(
     (file) =>
-      `<boltAction type="file" filePath="${file.path}">
-${escapeBoltTags(file.content)}
+      `<boltAction type="file" filePath="${file.path}"${file.binary ? ' binary="base64"' : ''}>
+${file.binary ? file.content : escapeBoltTags(file.content)}
 </boltAction>`,
   )
   .join('\n')}

@@ -13,6 +13,8 @@ export interface DeploymentDialogProps {
   onClose: () => void;
   projectName: string;
   files: Record<string, string>;
+  /** `owner/name` of the repository to suggest by default (the project's git origin). */
+  defaultRepoFullName?: string;
 }
 
 export interface DeploymentState {
@@ -25,6 +27,8 @@ export interface DeploymentState {
   createdRepoUrl: string;
   pushedFiles: Array<{ path: string; size: number }>;
   showAuthDialog: boolean;
+  /** The repository picked from the recent-repositories list, if any. */
+  selectedRepo?: BaseRepository | null;
 }
 
 export interface DeploymentConnection {

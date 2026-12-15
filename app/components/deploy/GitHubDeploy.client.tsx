@@ -1,8 +1,11 @@
 import { useStore } from '@nanostores/react';
 import { useState } from 'react';
 import { toast } from 'react-toastify';
-import { formatBuildFailureOutput } from './deployUtils';
-import { getLocalStorage } from '~/lib/persistence/localStorage';
+import {
+  formatBuildFailureOutput,
+  resolveDeployConnection,
+  ensureDeployConnection,
+} from './deployUtils';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { ActionCallbackData } from '~/lib/runtime/message-parser';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -14,7 +17,9 @@ export function useGitHubDeploy() {
   const currentChatId = useStore(chatId);
 
   const handleGitHubDeploy = async () => {
-    const connection = getLocalStorage('github_connection');
+    // The connection may be server-side only (token in the server env):
+    // ensureDeployConnection asks /api/github-deploy-token for it.
+    const connection = await ensureDeployConnection('github');
 
     if (!connection?.token || !connection?.user) {
       toast.error('Please connect your GitHub account in Settings > Connections first');
@@ -29,12 +34,6 @@ export function useGitHubDeploy() {
     try {
       setIsDeploying(true);
 
-      const artifact = workbenchStore.firstArtifact;
-
-      if (!artifact) {
-        throw new Error('No active project found');
-      }
-
       // Create a deployment artifact for visual feedback
       const deploymentId = `deploy-github-project`;
       workbenchStore.addArtifact({
@@ -48,6 +47,14 @@ export function useGitHubDeploy() {
 
       // Notify that build is starting
       deployArtifact.runner.handleDeployAction('building', 'running', { source: 'github' });
+
+      /*
+       * Projects generated in the chat have an artifact runner that executes
+       * the build. Imported projects (from files, archives or Git) do not,
+       * so the build runs through the deploy artifact's own runner instead
+       * of failing with "No active project found".
+       */
+      const artifact = workbenchStore.firstArtifact ?? deployArtifact;
 
       const actionId = 'build-' + Date.now();
 
@@ -155,7 +162,7 @@ export function useGitHubDeploy() {
       return {
         success: true,
         files: fileContents,
-        projectName: artifact.title || 'bolt-project',
+        projectName: workbenchStore.firstArtifact?.title || 'bolt-project',
       };
     } catch (err) {
       console.error('GitHub deploy error:', err);
@@ -170,6 +177,6 @@ export function useGitHubDeploy() {
   return {
     isDeploying,
     handleGitHubDeploy,
-    isConnected: !!getLocalStorage('github_connection')?.user,
+    isConnected: !!resolveDeployConnection('github')?.user,
   };
 }

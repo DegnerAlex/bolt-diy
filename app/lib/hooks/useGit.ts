@@ -29,6 +29,30 @@ const saveGitAuth = (url: string, auth: GitAuth) => {
   setSecureCookie(`git:${domain}`, JSON.stringify(auth));
 };
 
+/**
+ * WebContainer's fs throws plain errors (e.g. "ENOENT: no such file or
+ * directory, open '/home/project/.git/packed-refs'") without the `code`
+ * property that Node assigns. isomorphic-git only treats a missing file as
+ * an expected condition when `err.code` is a string (`isNotFoundError`),
+ * so the codes are normalized here — otherwise e.g. a fresh clone aborts
+ * while probing `.git/packed-refs`, which legitimately does not exist yet.
+ */
+function normalizeFsError(error: unknown): NodeJS.ErrnoException {
+  const err = error as NodeJS.ErrnoException;
+
+  if (typeof err?.code !== 'string' && typeof err?.message === 'string') {
+    if (/ENOENT|no such file or directory/i.test(err.message)) {
+      err.code = 'ENOENT';
+      err.errno = -2;
+    } else if (/EISDIR|illegal operation on a directory|is a directory/i.test(err.message)) {
+      err.code = 'EISDIR';
+      err.errno = -21;
+    }
+  }
+
+  return err;
+}
+
 export function useGit() {
   const [ready, setReady] = useState(false);
   const [webcontainer, setWebcontainer] = useState<WebContainer>();
@@ -44,17 +68,17 @@ export function useGit() {
   }, []);
 
   const gitClone = useCallback(
-    async (url: string, retryCount = 0) => {
+    async (url: string, options: { token?: string; branch?: string } = {}, retryCount = 0) => {
       if (!webcontainer || !fs || !ready) {
         throw new Error('Webcontainer not initialized. Please try again later.');
       }
 
       fileData.current = {};
 
-      let branch: string | undefined;
+      let branch: string | undefined = options.branch;
       let baseUrl = url;
 
-      if (url.includes('#')) {
+      if (!branch && url.includes('#')) {
         [baseUrl, branch] = url.split('#');
       }
 
@@ -69,7 +93,16 @@ export function useGit() {
         'User-Agent': 'bolt.diy',
       };
 
-      const auth = lookupSavedPassword(url);
+      // An explicitly provided token (e.g. the GitHub/GitLab connection from
+      // Settings) wins over the saved credentials and disables the interactive
+      // auth prompt. GitHub rejects account passwords since 2021; access
+      // tokens are passed as the password of the technical `x-access-token`
+      // user, which is what `git` itself does for HTTPS.
+      const explicitAuth = options.token
+        ? { username: 'x-access-token', password: options.token }
+        : undefined;
+
+      const auth = explicitAuth ?? lookupSavedPassword(url);
 
       if (auth) {
         headers.Authorization = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
@@ -101,6 +134,11 @@ export function useGit() {
             console.log('Git clone progress:', event);
           },
           onAuth: (baseUrl) => {
+            // Never prompt when an explicit token was provided.
+            if (explicitAuth) {
+              return explicitAuth;
+            }
+
             let auth = lookupSavedPassword(baseUrl);
 
             if (auth) {
@@ -161,7 +199,7 @@ export function useGit() {
 
           // Retry for network errors, up to 3 times
           if (retryCount < 3) {
-            return gitClone(url, retryCount + 1);
+            return gitClone(url, options, retryCount + 1);
           }
 
           throw new Error(
@@ -187,7 +225,11 @@ export function useGit() {
   return { ready, gitClone };
 }
 
-const getFs = (
+/**
+ * Builds the PromiseFsClient that bridges isomorphic-git to WebContainer's
+ * fs. Exported for testing (see `useGit.fsAdapter.spec.ts`).
+ */
+export const getFs = (
   webcontainer: WebContainer,
   record: MutableRefObject<Record<string, { data: any; encoding?: string }>>,
 ) => ({
@@ -201,7 +243,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     writeFile: async (path: string, data: any, options: any = {}) => {
@@ -230,7 +272,7 @@ const getFs = (
           return result;
         }
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     mkdir: async (path: string, options: any) => {
@@ -243,7 +285,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     readdir: async (path: string, options: any) => {
@@ -254,7 +296,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     rm: async (path: string, options: any) => {
@@ -265,7 +307,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     rmdir: async (path: string, options: any) => {
@@ -276,7 +318,7 @@ const getFs = (
 
         return result;
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     unlink: async (path: string) => {
@@ -285,14 +327,42 @@ const getFs = (
       try {
         return await webcontainer.fs.rm(relativePath, { recursive: false });
       } catch (error) {
-        throw error;
+        throw normalizeFsError(error);
       }
     },
     stat: async (path: string) => {
       try {
         const relativePath = pathUtils.relative(webcontainer.workdir, path);
-        const dirPath = pathUtils.dirname(relativePath);
-        const fileName = pathUtils.basename(relativePath);
+
+        // isomorphic-git stats the workdir root itself as `.` (the checkout
+        // walk lstats `dir/.` before its map callback skips the root entry).
+        // WebContainer has no such entry, so a synthetic directory stat is
+        // returned — otherwise cloning fails with "ENOENT ... lstat '.'".
+        if (relativePath === '.' || relativePath === '') {
+          return {
+            isFile: () => false,
+            isDirectory: () => true,
+            isSymbolicLink: () => false,
+            size: 0,
+            mode: 0o040755,
+            mtimeMs: Date.now(),
+            ctimeMs: Date.now(),
+            birthtimeMs: Date.now(),
+            atimeMs: Date.now(),
+            uid: 1000,
+            gid: 1000,
+            dev: 1,
+            ino: 1,
+            nlink: 1,
+            rdev: 0,
+            blksize: 4096,
+            blocks: 0,
+            mtime: new Date(),
+            ctime: new Date(),
+            birthtime: new Date(),
+            atime: new Date(),
+          };
+        }
 
         // Special handling for .git/index file
         if (relativePath === '.git/index') {
@@ -320,6 +390,9 @@ const getFs = (
             atime: new Date(),
           };
         }
+
+        const dirPath = pathUtils.dirname(relativePath);
+        const fileName = pathUtils.basename(relativePath);
 
         const resp = await webcontainer.fs.readdir(dirPath, { withFileTypes: true });
         const fileInfo = resp.find((x) => x.name === fileName);

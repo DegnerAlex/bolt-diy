@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { NetlifyDeploymentLink } from '~/components/chat/NetlifyDeploymentLink.client';
 import { VercelDeploymentLink } from '~/components/chat/VercelDeploymentLink.client';
 import { useGitHubDeploy } from '~/components/deploy/GitHubDeploy.client';
@@ -9,6 +9,7 @@ import { useGitLabDeploy } from '~/components/deploy/GitLabDeploy.client';
 import { GitLabDeploymentDialog } from '~/components/deploy/GitLabDeploymentDialog';
 import { useNetlifyDeploy } from '~/components/deploy/NetlifyDeploy.client';
 import { useVercelDeploy } from '~/components/deploy/VercelDeploy.client';
+import { chatMetadata } from '~/lib/persistence/useChatHistory';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { netlifyConnection } from '~/lib/stores/netlify';
 import { streamingState } from '~/lib/stores/streaming';
@@ -48,6 +49,29 @@ export const DeployButton = ({
   const [gitlabDeploymentFiles, setGitlabDeploymentFiles] = useState<Record<string, string> | null>(null);
   const [githubProjectName, setGithubProjectName] = useState('');
   const [gitlabProjectName, setGitlabProjectName] = useState('');
+
+  // The git origin of the current project (stored in the chat metadata when
+  // the project was imported) — used to suggest the same repository on export.
+  const metadata = useStore(chatMetadata);
+  const defaultGithubRepo = useMemo(() => {
+    const url = metadata?.gitUrl;
+
+    if (!url || !url.includes('github.com')) {
+      return undefined;
+    }
+
+    try {
+      const parts = new URL(url).pathname.replace(/\.git$/, '').split('/').filter(Boolean);
+
+      if (parts.length >= 2) {
+        return `${parts[0]}/${parts[1]}`;
+      }
+    } catch {
+      // not a parseable URL — no suggestion
+    }
+
+    return undefined;
+  }, [metadata?.gitUrl]);
 
   const handleVercelDeployClick = async () => {
     setIsDeploying(true);
@@ -260,6 +284,7 @@ export const DeployButton = ({
           onClose={() => setShowGitHubDeploymentDialog(false)}
           projectName={githubProjectName}
           files={githubDeploymentFiles}
+          defaultRepoFullName={defaultGithubRepo}
         />
       )}
 

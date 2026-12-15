@@ -9,8 +9,11 @@ ENV CI=true
 # Use pnpm
 RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
 
-# Ensure git is available for build and runtime scripts
-RUN apt-get update && apt-get install -y --no-install-recommends git \
+# Ensure git is available for build and runtime scripts; ca-certificates is
+# required by workerd (Miniflare loads the system CA bundle at startup, and
+# bookworm-slim ships without it).
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+  && update-ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
 # Accept (optional) build-time public URL for Remix/Vite (Coolify can pass it)
@@ -48,6 +51,21 @@ ENV WRANGLER_SEND_METRICS=false \
     VITE_LOG_LEVEL=${VITE_LOG_LEVEL} \
     DEFAULT_NUM_CTX=${DEFAULT_NUM_CTX} \
     RUNNING_IN_DOCKER=true
+
+# Access-gate password for the frontend (optional). Leave empty to keep the
+# app public.
+#
+# Runtime (`docker run -e ACCESS_PASSWORD=...`, docker-compose env) works: the
+# `dockerstart` script injects container env into the built Worker config
+# before starting the preview server (see scripts/docker-start.cjs).
+# Build-time (`--build-arg ACCESS_PASSWORD=...`) also works as a fallback —
+# the value is baked into the server bundle, and runtime env wins.
+# docker build --build-arg ACCESS_PASSWORD=... (avoid putting it in shell history)
+ARG ACCESS_PASSWORD
+ARG DISABLE_AUTH
+
+ENV ACCESS_PASSWORD=${ACCESS_PASSWORD} \
+    DISABLE_AUTH=${DISABLE_AUTH}
 
 # Note: API keys should be provided at runtime via docker run -e or docker-compose
 # Example: docker run -e OPENAI_API_KEY=your_key_here ...

@@ -1,6 +1,5 @@
 import { getApiKeysFromCookie } from '~/lib/api/cookies';
 import { withSecurity } from '~/lib/security';
-
 interface GitHubBranch {
   name: string;
   commit: {
@@ -28,10 +27,26 @@ async function githubBranchesLoader({ request, context }: { request: Request; co
       const body: any = await request.json();
       owner = body.owner;
       repo = body.repo;
-      githubToken = body.token;
+      githubToken = body.token || '';
 
       if (!owner || !repo) {
         return Response.json({ error: 'Owner and repo parameters are required' }, { status: 400 });
+      }
+
+      // The BranchSelector sends the connection token (Settings > Connections),
+      // but users often provide the token as an API key instead. Fall back to
+      // the same sources the GET handler uses before rejecting the request.
+      if (!githubToken) {
+        const apiKeys = getApiKeysFromCookie(request.headers.get('Cookie'));
+
+        githubToken =
+          apiKeys.GITHUB_API_KEY ||
+          apiKeys.VITE_GITHUB_ACCESS_TOKEN ||
+          context?.cloudflare?.env?.GITHUB_TOKEN ||
+          context?.cloudflare?.env?.VITE_GITHUB_ACCESS_TOKEN ||
+          process.env.GITHUB_TOKEN ||
+          process.env.VITE_GITHUB_ACCESS_TOKEN ||
+          '';
       }
 
       if (!githubToken) {

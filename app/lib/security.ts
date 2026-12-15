@@ -9,6 +9,9 @@ const RATE_LIMITS: Record<string, { windowMs: number; maxRequests: number }> = {
   '/api/chat': { windowMs: 60 * 1000, maxRequests: 60 }, // 60 requests per minute
   '/api/llmcall': { windowMs: 60 * 1000, maxRequests: 30 }, // 30 requests per minute
 
+  // Login attempts for the access gate (brute-force throttle)
+  '/login': { windowMs: 5 * 60 * 1000, maxRequests: 10 }, // 10 attempts per 5 minutes
+
   // GitHub API endpoints
   '/api/github-*': { windowMs: 60 * 1000, maxRequests: 30 }, // 30 requests per minute
 
@@ -315,7 +318,6 @@ export function sanitizeErrorMessage(error: unknown, isDevelopment = false): str
 export function withSecurity<T extends (args: ActionFunctionArgs | LoaderFunctionArgs) => Promise<Response>>(
   handler: T,
   options: {
-    requireAuth?: boolean;
     rateLimit?: boolean;
     allowedMethods?: string[];
   } = {},

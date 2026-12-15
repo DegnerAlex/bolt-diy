@@ -9,6 +9,11 @@ export interface BaseAction {
 export interface FileAction extends BaseAction {
   type: 'file';
   filePath: string;
+  /**
+   * When true, `content` holds base64-encoded binary data (git imports of
+   * images/fonts) and the action runner writes the decoded bytes.
+   */
+  binary?: boolean;
 }
 
 export interface ShellAction extends BaseAction {

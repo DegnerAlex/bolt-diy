@@ -6,6 +6,7 @@ import { ServiceConnectionCard } from '~/components/@settings/shared/ServiceConn
 import { ServiceResourceList } from '~/components/@settings/shared/ServiceResourceList';
 import { ServiceStatsPanel } from '~/components/@settings/shared/ServiceStatsPanel';
 import { Button } from '~/components/ui/Button';
+import { Switch } from '~/components/ui/Switch';
 import { useConnectionTest } from '~/lib/hooks/useConnectionTest';
 import {
   githubConnection,
@@ -15,6 +16,7 @@ import {
   isFetchingStats,
   fetchGitHubStatsViaAPI,
 } from '~/lib/stores/github';
+import { gitImportSettings, updateGitImportSettings } from '~/lib/stores/gitImportSettings';
 import type { GitHubRepoInfo } from '~/types/GitHub';
 
 // GitHub logo SVG component
@@ -39,6 +41,27 @@ function requestGitHubUser(token: string) {
 
 export default function GitHubTab() {
   const connection = useStore(githubConnection);
+  const importSettings = useStore(gitImportSettings);
+
+  // Human-readable size presets for the limit selectors (values in bytes).
+  const FILE_SIZE_OPTIONS = [512 * 1024, 1024 * 1024, 2 * 1024 * 1024, 5 * 1024 * 1024, 10 * 1024 * 1024, 25 * 1024 * 1024];
+  const TOTAL_SIZE_OPTIONS = [
+    2 * 1024 * 1024,
+    5 * 1024 * 1024,
+    10 * 1024 * 1024,
+    25 * 1024 * 1024,
+    50 * 1024 * 1024,
+    100 * 1024 * 1024,
+    250 * 1024 * 1024,
+    500 * 1024 * 1024,
+  ];
+
+  const formatSize = (bytes: number) => (bytes >= 1024 * 1024 ? `${bytes / (1024 * 1024)} MB` : `${bytes / 1024} KB`);
+
+  const sizeOptions = (values: number[], current: number) => {
+    // Keep the stored value selectable even when it is not one of the presets.
+    return values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
+  };
   const isConnecting = useStore(githubConnecting);
   const isLoadingStats = useStore(isFetchingStats);
 
@@ -225,6 +248,82 @@ export default function GitHubTab() {
       <p className="text-sm text-bolt-elements-textSecondary">
         Connect your GitHub account to access repositories and manage your projects directly from bolt.diy
       </p>
+
+      {/* Import Settings */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="p-4 space-y-4 bg-bolt-elements-background-depth-2 rounded-lg border border-bolt-elements-borderColor"
+      >
+        <div className="flex items-center justify-between">
+          <div className="pr-4">
+            <p className="text-sm font-medium text-bolt-elements-textPrimary">Import binary files</p>
+            <p className="text-xs text-bolt-elements-textSecondary">
+              Include images and fonts from cloned repositories in the imported project (embedded as base64). When
+              disabled, binary files are skipped and only text files are imported.
+            </p>
+          </div>
+          <Switch
+            checked={importSettings.importBinaries}
+            onCheckedChange={(value) => updateGitImportSettings({ importBinaries: value })}
+            aria-label="Import binary files"
+          />
+        </div>
+
+        <div className="flex items-center justify-between pt-2 border-t border-bolt-elements-borderColor">
+          <div className="pr-4">
+            <p className="text-sm font-medium text-bolt-elements-textPrimary">Apply size limits</p>
+            <p className="text-xs text-bolt-elements-textSecondary">
+              Skip files (and stop importing) once the per-file or total size limits are reached. When disabled, files
+              of any size are imported.
+            </p>
+          </div>
+          <Switch
+            checked={importSettings.limitsEnabled}
+            onCheckedChange={(value) => updateGitImportSettings({ limitsEnabled: value })}
+            aria-label="Apply size limits"
+          />
+        </div>
+
+        {importSettings.limitsEnabled && (
+          <div className="flex items-end justify-between gap-4 pt-2 border-t border-bolt-elements-borderColor">
+            <div className="pr-4">
+              <p className="text-sm font-medium text-bolt-elements-textPrimary">Limits</p>
+              <p className="text-xs text-bolt-elements-textSecondary">Largest file and total import size</p>
+            </div>
+            <div className="flex items-end gap-3">
+              <label className="text-xs text-bolt-elements-textSecondary">
+                Per file
+                <select
+                  value={importSettings.maxFileSize}
+                  onChange={(e) => updateGitImportSettings({ maxFileSize: Number(e.target.value) })}
+                  className="block w-28 mt-1 px-2 py-1 bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor rounded-md text-bolt-elements-textPrimary"
+                >
+                  {sizeOptions(FILE_SIZE_OPTIONS, importSettings.maxFileSize).map((bytes) => (
+                    <option key={bytes} value={bytes}>
+                      {formatSize(bytes)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs text-bolt-elements-textSecondary">
+                Total
+                <select
+                  value={importSettings.maxTotalSize}
+                  onChange={(e) => updateGitImportSettings({ maxTotalSize: Number(e.target.value) })}
+                  className="block w-28 mt-1 px-2 py-1 bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor rounded-md text-bolt-elements-textPrimary"
+                >
+                  {sizeOptions(TOTAL_SIZE_OPTIONS, importSettings.maxTotalSize).map((bytes) => (
+                    <option key={bytes} value={bytes}>
+                      {formatSize(bytes)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+        )}
+      </motion.div>
 
       {/* Connection Card */}
       <ServiceConnectionCard

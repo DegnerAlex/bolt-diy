@@ -140,41 +140,58 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
       throw new Error('GitHub user not found');
     }
 
-    // Extract repo name from URL or use the sanitized name
-    const repoName = repoUrl.split('/').pop() || '';
+    /*
+     * The repository may live in an organization, so the owner comes from the
+     * repository URL rather than from the authenticated user.
+     */
+    const [owner = connection.user.login, repoName = ''] = repoUrl
+      .replace(/^https?:\/\/github\.com\//, '')
+      .replace(/\/$/, '')
+      .split('/');
+
     const octokit = new Octokit({ auth: token });
 
     // Get the default branch
     const { data: repoData } = await octokit.repos.get({
-      owner: connection.user.login,
+      owner,
       repo: repoName,
     });
 
     const defaultBranch = repoData.default_branch || 'main';
 
-    // Get the latest commit SHA for the branch
+    // Get the latest commit SHA (and its tree) for the branch
     let latestCommitSha: string;
+    let baseTreeSha: string;
 
     try {
       const { data: refData } = await octokit.git.getRef({
-        owner: connection.user.login,
+        owner,
         repo: repoName,
         ref: `heads/${defaultBranch}`,
       });
 
       latestCommitSha = refData.object.sha;
+
+      // `createTree.base_tree` expects a tree SHA, not a commit SHA.
+      const { data: commitData } = await octokit.git.getCommit({
+        owner,
+        repo: repoName,
+        commit_sha: latestCommitSha,
+      });
+
+      baseTreeSha = commitData.tree.sha;
     } catch (error: any) {
       if (error.status === 404) {
         // Branch doesn't exist, create it with an initial commit
         const { data: blobData } = await octokit.git.createBlob({
-          owner: connection.user.login,
+          owner,
           repo: repoName,
-          content: btoa('# ' + repoName),
-          encoding: 'base64',
+          content: '# ' + repoName,
+          encoding: 'utf-8',
         });
 
         const { data: treeData } = await octokit.git.createTree({
-          owner: connection.user.login,
+          owner,
           repo: repoName,
           tree: [
             {
@@ -187,20 +204,21 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
         });
 
         const { data: commitData } = await octokit.git.createCommit({
-          owner: connection.user.login,
+          owner,
           repo: repoName,
           message: 'Initial commit',
           tree: treeData.sha,
         });
 
         await octokit.git.createRef({
-          owner: connection.user.login,
+          owner,
           repo: repoName,
           ref: `refs/heads/${defaultBranch}`,
           sha: commitData.sha,
         });
 
         latestCommitSha = commitData.sha;
+        baseTreeSha = treeData.sha;
       } else {
         throw error;
       }
@@ -214,11 +232,13 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
       fileEntries.map(async ([path, content], index) => {
         onProgress?.(index + 1, fileEntries.length);
 
+        // `encoding: 'utf-8'` handles any Unicode content; `btoa` would throw
+        // on characters outside Latin-1.
         const { data } = await octokit.git.createBlob({
-          owner: connection.user.login,
+          owner,
           repo: repoName,
-          content: btoa(content),
-          encoding: 'base64',
+          content,
+          encoding: 'utf-8',
         });
 
         pushedFiles.push({
@@ -237,15 +257,15 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
 
     // Create a new tree with all files
     const { data: newTree } = await octokit.git.createTree({
-      owner: connection.user.login,
+      owner,
       repo: repoName,
-      base_tree: latestCommitSha,
+      base_tree: baseTreeSha,
       tree: blobs,
     });
 
     // Create a new commit
     const { data: newCommit } = await octokit.git.createCommit({
-      owner: connection.user.login,
+      owner,
       repo: repoName,
       message: `Deploy from Bolt.diy`,
       tree: newTree.sha,
@@ -254,7 +274,7 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
 
     // Update the reference
     await octokit.git.updateRef({
-      owner: connection.user.login,
+      owner,
       repo: repoName,
       ref: `heads/${defaultBranch}`,
       sha: newCommit.sha,
