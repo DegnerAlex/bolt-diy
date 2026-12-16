@@ -53,8 +53,26 @@ export function applyFileWatchEvents(currentFiles: FileMap, events: PathWatcherE
          * The reason we do this is because we don't want to display binary files
          * in the editor nor allow to edit them.
          */
-        const isBinary = isBinaryFile(buffer);
-        const content = isBinary ? '' : decodeFileContent(buffer);
+        const wasBinary = previous?.type === 'file' && previous.isBinary;
+
+        /*
+         * A content-less event cannot tell text from binary — keep whatever
+         * the previous state was instead of downgrading a binary to text.
+         */
+        const isBinary = buffer === undefined ? wasBinary : isBinaryFile(buffer);
+        const content = isBinary
+          ? /*
+             * Re-encode the watcher's raw bytes to base64 (the editor renders
+             * binary documents from it). Blanking the content here used to
+             * break the image preview right after the file was created.
+             * Without a buffer, keep the previous base64, if any.
+             */
+            buffer && buffer.byteLength > 0
+            ? Buffer.from(buffer).toString('base64')
+            : previous?.type === 'file'
+              ? previous.content
+              : ''
+          : decodeFileContent(buffer);
 
         if (previous?.type !== 'file' || previous.content !== content || previous.isBinary !== isBinary) {
           update(sanitizedPath, {
