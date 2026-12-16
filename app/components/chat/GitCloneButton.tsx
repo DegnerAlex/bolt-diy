@@ -10,7 +10,7 @@ import { LoadingOverlay } from '~/components/ui/LoadingOverlay';
 import { useGit } from '~/lib/hooks/useGit';
 import type { IChatMetadata } from '~/lib/persistence/db';
 import { createMessage } from '~/lib/persistence/messageMigration';
-import { githubConnection } from '~/lib/stores/github';
+import { githubConnection, resolveGithubToken } from '~/lib/stores/github';
 import { gitImportSettings } from '~/lib/stores/gitImportSettings';
 import { gitlabConnection } from '~/lib/stores/gitlabConnection';
 import { classNames } from '~/utils/classNames';
@@ -54,12 +54,15 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
     setSelectedProvider(null);
 
     try {
-      // Use the token of the matching connection (Settings > Connections) so
-      // private repositories clone without an interactive prompt.
+      // Use the token of the matching connection (Settings > Connections), or
+      // the server-side env token (VITE_GITHUB_ACCESS_TOKEN), so private
+      // repositories clone without an interactive prompt.
       const isGitlab = /(^|\.)gitlab\./i.test(new URL(repoUrl).hostname);
-      const token = isGitlab ? gitlabConnectionState?.token : githubConnectionState?.token;
+      const githubToken = isGitlab
+        ? gitlabConnectionState?.token || undefined
+        : (await resolveGithubToken());
 
-      const { workdir, data } = await gitClone(repoUrl, { token: token || undefined, branch });
+      const { workdir, data } = await gitClone(repoUrl, { token: githubToken, branch });
 
       if (importChat) {
         const { files: fileContents, skipped: skippedFiles } = buildImportFiles(data, {

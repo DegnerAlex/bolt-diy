@@ -19,4 +19,5 @@ export {
   initializeGitHubConnection,
   updateGitHubConnection,
   fetchGitHubStatsViaAPI,
+  resolveGithubToken,
 } from './githubConnection';

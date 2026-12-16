@@ -161,9 +161,44 @@ export async function initializeGitHubConnection() {
   }
 }
 
-// Fetch GitHub stats via server-side API (former `github.ts`)
-export async function fetchGitHubStatsViaAPI() {
+/**
+ * Token for client-side git operations (clone / push), in priority order:
+ *
+ * 1. the connection's own token (entered by the user in Settings);
+ * 2. the server-side token (`VITE_GITHUB_ACCESS_TOKEN` et al.) via
+ *    /api/github-deploy-token — needed when the connection was
+ *    auto-initialized from the server environment, which stores
+ *    `token: ''` client-side on purpose.
+ *
+ * Returns undefined when neither is available, so callers fall back to
+ * public-repository (or saved-credentials) behavior.
+ */
+export async function resolveGithubToken(): Promise<string | undefined> {
+  const connectionToken = githubConnectionAtom.get().token;
+
+  if (connectionToken) {
+    return connectionToken;
+  }
+
   try {
+    const response = await fetch('/api/github-deploy-token');
+
+    if (!response.ok) {
+      return undefined;
+    }
+
+    const data = (await response.json()) as { token?: string };
+
+    return data.token || undefined;
+  } catch (error) {
+    console.error('Could not resolve the server-side GitHub token:', error);
+
+    return undefined;
+  }
+}
+
+// Fetch GitHub stats via server-side API (former `github.ts`)
+export async function fetchGitHubStatsViaAPI() {  try {
     isFetchingStats.set(true);
 
     const response = await fetch('/api/github-user', {

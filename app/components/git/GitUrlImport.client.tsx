@@ -10,7 +10,7 @@ import { LoadingOverlay } from '~/components/ui/LoadingOverlay';
 import { useGit } from '~/lib/hooks/useGit';
 import { useChatHistory } from '~/lib/persistence';
 import { createMessage } from '~/lib/persistence/messageMigration';
-import { githubConnection } from '~/lib/stores/github';
+import { githubConnection, resolveGithubToken } from '~/lib/stores/github';
 import { gitImportSettings } from '~/lib/stores/gitImportSettings';
 import { createCommandsMessage, detectProjectCommands, escapeBoltTags } from '~/utils/projectCommands';
 import { buildImportFiles } from '~/utils/git-import';
@@ -32,11 +32,13 @@ export function GitUrlImport() {
 
     if (repoUrl) {
       try {
-        // The GitHub connection token (Settings > Connections) authenticates
+        // The GitHub connection token (Settings > Connections) or the
+        // server-side env token (VITE_GITHUB_ACCESS_TOKEN) authenticates
         // private repositories without an interactive prompt.
-        const { workdir, data } = await gitClone(repoUrl, {
-          token: githubConnectionState?.token || undefined,
-        });
+        const connectionToken = githubConnectionState?.token;
+        const token = connectionToken || (await resolveGithubToken());
+
+        const { workdir, data } = await gitClone(repoUrl, { token: token || undefined });
 
         if (importChat) {
           const { files: fileContents } = buildImportFiles(data, {
