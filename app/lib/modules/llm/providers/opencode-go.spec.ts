@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { createOpenAI } from '@ai-sdk/openai';
+
 import OpenCodeGoProvider from './opencode-go';
 import { resetModelsCatalogCache } from '~/lib/.server/llm/models-catalog';
+
+vi.mock('@ai-sdk/openai', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ai-sdk/openai')>();
+
+  return { ...actual, createOpenAI: vi.fn(actual.createOpenAI) };
+});
 
 const provider = new OpenCodeGoProvider();
 
@@ -92,5 +100,26 @@ describe('OpenCodeGoProvider.getDynamicModels', () => {
 
     // The discovery failure must not kill the owner-configured list
     expect(models.map((model) => model.name)).toEqual(['glm-5.3-flash']);
+  });
+
+  it('sends a session id and client user agent on chat requests', () => {
+    const createOpenAIMock = vi.mocked(createOpenAI);
+    createOpenAIMock.mockClear();
+    createOpenAIMock.mockReturnValue({ chat: () => 'MODEL' } as never);
+
+    provider.getModelInstance({
+      model: 'glm-5.3-flash',
+      serverEnv: { OPENCODE_API_KEY: 'k' } as never,
+    });
+
+    expect(createOpenAIMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseURL: 'https://opencode.ai/inference/go/openai/v1',
+        headers: {
+          'x-opencode-session': expect.any(String),
+          'User-Agent': 'boltdiy/1.0',
+        },
+      }),
+    );
   });
 });

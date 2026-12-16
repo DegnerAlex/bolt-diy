@@ -1,6 +1,7 @@
 import type { LanguageModel } from 'ai';
+import { createOpenAI } from '@ai-sdk/openai';
 import { getCatalogModels } from '~/lib/.server/llm/models-catalog';
-import { BaseProvider, getOpenAILikeModel } from '~/lib/modules/llm/base-provider';
+import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
@@ -201,6 +202,23 @@ export default class OpenCodeGoProvider extends BaseProvider {
       throw new Error(`Missing configuration for ${this.name} provider`);
     }
 
-    return getOpenAILikeModel(baseUrl, apiKey, model);
+    /*
+     * The Go gateway rejects chat requests without a session id (HTTP 400
+     * "MissingSessionID") and asks clients to identify themselves with their
+     * own user agent. It expects a *stable* `x-opencode-session` per
+     * conversation; the model instance is created once per chat request, so a
+     * fresh UUID keeps the id stable for the whole turn (routing + prompt
+     * caching on the gateway side).
+     */
+    const openai = createOpenAI({
+      baseURL: baseUrl,
+      apiKey,
+      headers: {
+        'x-opencode-session': crypto.randomUUID(),
+        'User-Agent': 'boltdiy/1.0',
+      },
+    });
+
+    return openai.chat(model);
   }
 }
