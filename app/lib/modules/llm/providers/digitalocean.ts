@@ -57,9 +57,19 @@ export default class DigitalOceanProvider extends BaseProvider {
     if (envModels.length > 0) {
       const envNames = new Set(envModels.map((model) => model.name));
 
-      const extraModels = (await this._discoverRemoteModels(apiKeys, settings, serverEnv)).filter(
-        (model) => !envNames.has(model.name),
-      );
+      /*
+       * Owner-listed models must survive any discovery failure: the remote
+       * sources are best-effort extras appended after them.
+       */
+      let extraModels: ModelInfo[] = [];
+
+      try {
+        extraModels = (await this._discoverRemoteModels(apiKeys, settings, serverEnv)).filter(
+          (model) => !envNames.has(model.name),
+        );
+      } catch (error) {
+        logger.warn(`${this.name}: remote model discovery failed, using env models only`, error);
+      }
 
       return [...envModels, ...extraModels];
     }
@@ -73,7 +83,14 @@ export default class DigitalOceanProvider extends BaseProvider {
     settings?: IProviderSetting,
     serverEnv: Record<string, string> = {},
   ): Promise<ModelInfo[]> {
-    const catalogModels = await getCatalogModels('digitalocean', this.name);
+    let catalogModels: ModelInfo[] | undefined;
+
+    try {
+      catalogModels = await getCatalogModels('digitalocean', this.name);
+    } catch (error) {
+      // A catalog failure must not break the /models fallback below.
+      logger.warn(`${this.name}: models.dev catalog lookup failed`, error);
+    }
 
     if (catalogModels?.length) {
       return catalogModels;

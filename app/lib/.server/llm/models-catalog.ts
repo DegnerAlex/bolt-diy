@@ -32,12 +32,10 @@ interface CacheEntry {
 }
 
 let cache: CacheEntry | undefined;
-let inflight: Promise<Catalog | undefined> | undefined;
 
 /** Test hook: forget the cached catalog so the next call re-fetches. */
 export function resetModelsCatalogCache() {
   cache = undefined;
-  inflight = undefined;
 }
 
 async function loadCatalog(): Promise<Catalog | undefined> {
@@ -45,32 +43,36 @@ async function loadCatalog(): Promise<Catalog | undefined> {
     return cache.catalog;
   }
 
-  if (!inflight) {
-    inflight = (async () => {
-      try {
-        const response = await fetch(CATALOG_URL, {
-          signal: AbortSignal.timeout(15_000),
-        });
+  /*
+   * No module-scope inflight dedupe here: workerd forbids a promise created
+   * in one request from settling in another ("This promise was created by a
+   * request that has since ended"), so sharing a pending fetch promise across
+   * requests poisons every later caller — the `finally` that would clear the
+   * memoized promise can never run. Only already-resolved values are shared.
+   * Concurrent cold-start requests duplicate the fetch, which is fine for a
+   * once-a-day catalog.
+   */
+  try {
+    const response = await fetch(CATALOG_URL, {
+      signal: AbortSignal.timeout(15_000),
+    });
 
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
 
-        const catalog = (await response.json()) as Catalog;
+    const catalog = (await response.json()) as Catalog;
 
-        cache = { fetchedAt: Date.now(), catalog };
+    cache = { fetchedAt: Date.now(), catalog };
 
-        return catalog;
-      } catch (error) {
-        logger.info('Catalog unavailable:', error);
-        return undefined;
-      } finally {
-        inflight = undefined;
-      }
-    })();
+    return catalog;
+  } catch (error) {
+    logger.info('Catalog unavailable:', error);
+
+    // Stale entries still beat an empty picker: expired data is better than
+    // no data while models.dev is unreachable.
+    return cache?.catalog;
   }
-
-  return inflight;
 }
 
 /**
