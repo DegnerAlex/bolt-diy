@@ -19,6 +19,31 @@ process.env.CLOUDFLARE_CF_FETCH_ENABLED ??= 'false';
 // Load environment variables without duplicate loading or console noise
 dotenv.config({ path: ['.env.local', '.env'], quiet: true });
 
+/*
+ * Vite's dev and preview servers reject requests whose Host header is not on
+ * the allowlist (DNS-rebinding protection) with
+ * "Blocked request. This host is not allowed...". Direct IP access is always
+ * allowed; hostnames (LAN domains, reverse-proxy hosts) need to be listed.
+ *
+ * `ALLOWED_HOSTS` supports comma-separated hostnames; `ALLOWED_HOSTS=true`
+ * disables the check entirely (public deployments behind a trusted proxy).
+ */
+function allowedHostsFromEnv(): string[] | true | undefined {
+  const raw = process.env.ALLOWED_HOSTS?.trim();
+
+  if (!raw) {
+    return undefined;
+  }
+
+  if (raw === 'true') {
+    return true;
+  }
+
+  return raw.split(',').map((host) => host.trim()).filter(Boolean);
+}
+
+const allowedHosts = allowedHostsFromEnv();
+
 export default defineConfig((config) => {
   return {
     define: {
@@ -28,6 +53,8 @@ export default defineConfig((config) => {
       'process.cwd': '() => "/"',
     },
     server: {
+      ...(allowedHosts && { allowedHosts }),
+
       // Worker scripts need the same embedder policy as the app document.
       headers: { 'Cross-Origin-Embedder-Policy': 'credentialless' },
 
@@ -45,6 +72,11 @@ export default defineConfig((config) => {
       hmr: {
         overlay: true,
       },
+    },
+    preview: {
+      // `vite preview` (the Docker production server) applies the same
+      // Host-header allowlist as the dev server.
+      ...(allowedHosts && { allowedHosts }),
     },
     resolve: {
       tsconfigPaths: true,
