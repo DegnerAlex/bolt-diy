@@ -69,3 +69,9 @@ jobs:
 
       - name: Check manifest
         run: docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.meta.outputs.version }}
+
+      - name: Trigger DigitalOcean deploy
+        if: env.DEPLOY_HOOK_URL != ''
+        run: curl -fsS --max-time 60 -X POST "$DEPLOY_HOOK_URL" && echo 'DigitalOcean deploy hook triggered'
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.DIGITALOCEAN_DEPLOY_HOOK }}
