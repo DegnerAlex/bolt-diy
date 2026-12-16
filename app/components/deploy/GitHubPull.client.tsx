@@ -5,9 +5,11 @@ import { toast } from 'react-toastify';
 import { Buffer } from 'buffer';
 
 import { useGit } from '~/lib/hooks/useGit';
+import type { ActionCallbackData } from '~/lib/runtime/message-parser';
 import { openDatabase, setSnapshot } from '~/lib/persistence/db';
 import { getCachedSnapshot } from '~/lib/persistence/chatCache';
-import { chatId as chatIdAtom, chatMetadata } from '~/lib/persistence/useChatHistory';import { resolveGithubToken } from '~/lib/stores/github';
+import { chatId as chatIdAtom, chatMetadata } from '~/lib/persistence/useChatHistory';
+import { resolveGithubToken } from '~/lib/stores/github';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { webcontainer } from '~/lib/webcontainer';
 import { path } from '~/utils/path';
@@ -15,14 +17,15 @@ import { path } from '~/utils/path';
 /*
  * Pull-from-GitHub support for the Deploy menu.
  *
- * - `handleGitHubPull` re-syncs the current WebContainer with the repository
- *   the chat was imported from (metadata.gitUrl): the workdir is wiped and
- *   freshly cloned with the connection / env token, the workbench file map
- *   is rebuilt, and the chat snapshot is re-persisted so the updated files
- *   survive a reload.
- * - `checkUpstreamChanges` compares the repo's branch HEAD with the SHA
- *   recorded at the last pull/deploy and flips `upstreamChanged` — the badge
- *   shown on the Pull menu item (variant C of the sync UX).
+ * Pull keeps the CURRENT chat: the WebContainer workdir is wiped (except
+ * node_modules and local .env files) and freshly cloned with the
+ * connection/env token — the same clone used by the repository import — then
+ * `npm install` runs through the artifact runner (the same machinery the
+ * deploy build uses) and the chat snapshot is re-persisted, so the pulled
+ * files survive a reload.
+ *
+ * The upstream-change badge (variant C) compares the branch HEAD with the SHA
+ * recorded at the last sync.
  */
 
 export const upstreamChanged = atom(false);
@@ -153,7 +156,40 @@ export function useGitHubPull() {
     }
   };
 
-  /** Variant A: replace the workspace with a fresh clone of the repo. */
+  /** Runs a shell command through the same artifact machinery the deploy build uses. */
+  const runScript = async (script: string) => {
+    const deploymentId = `pull-github-project`;
+    const existing = workbenchStore.artifacts.get()[deploymentId];
+
+    if (!existing) {
+      workbenchStore.addArtifact({
+        id: deploymentId,
+        messageId: deploymentId,
+        title: 'GitHub Pull',
+        type: 'standalone',
+      });
+    }
+
+    const artifact = workbenchStore.firstArtifact ?? workbenchStore.artifacts.get()[deploymentId];
+
+    const actionId = 'pull-' + Date.now();
+    const actionData: ActionCallbackData = {
+      messageId: 'github pull',
+      artifactId: artifact.id,
+      actionId,
+      action: {
+        type: 'build' as const,
+        content: script,
+      },
+    };
+
+    artifact.runner.addAction(actionData);
+    await artifact.runner.runAction(actionData);
+
+    return artifact.runner.buildOutput;
+  };
+
+  /** Variant A + C: replace the workspace with a fresh clone, in the current chat. */
   const handleGitHubPull = async () => {
     const current = parseCurrentRepo();
 
@@ -180,20 +216,10 @@ export function useGitHubPull() {
        * the workspace root here.
        *
        * `node_modules` is preserved: a running dev server loses its modules
-       * the moment they are deleted ("Failed to resolve import
-       * react/jsx-dev-runtime"), and reinstalling after every pull would be
-       * unacceptable. Local `.env*` files survive too — they are deployment
-       * configuration the repository does not track.
+       * the moment they are deleted, and reinstalling from scratch after
+       * every pull would be unacceptable. Local `.env*` files survive too —
+       * they are deployment configuration the repository does not track.
        */
-      /*
-       * Dependency manifests are compared after the clone: when they changed,
-       * the preserved node_modules may be out of sync with the new lockfile.
-       */
-      const readRootFile = (file: string) =>
-        container.fs.readFile(file, 'utf-8').catch(() => undefined);
-      const previousPackageJson = await readRootFile('package.json');
-      const previousLockfile = await readRootFile('package-lock.json');
-
       const preserve = new Set(['node_modules', '.env', '.env.local']);
       const entries = await container.fs.readdir('/');
 
@@ -267,16 +293,20 @@ export function useGitHubPull() {
 
       upstreamChanged.set(false);
 
-      toast.success(`Workspace updated from ${current.owner}/${current.repo} (${branch})`);
+      /*
+       * The subsequent script: refresh the dependencies exactly like the
+       * project setup does. With a preserved node_modules and an unchanged
+       * lockfile this is a quick no-op.
+       */
+      if (data['package.json']) {
+        const buildOutput = await runScript('npm install');
 
-      const dependenciesChanged =
-        previousPackageJson !== data['package.json']?.data || previousLockfile !== data['package-lock.json']?.data;
-
-      if (dependenciesChanged) {
-        toast.info('Dependencies may have changed — run `npm install` in the terminal and restart the dev server.', {
-          autoClose: 10000,
-        });
+        if (buildOutput && buildOutput.exitCode !== 0) {
+          toast.warning('Pulled, but `npm install` failed — see the output in the workbench.');
+        }
       }
+
+      toast.success(`Workspace updated from ${current.owner}/${current.repo} (${branch})`);
 
       return true;
     } catch (error) {
