@@ -29,14 +29,20 @@ export function checkRateLimit(
   request: Request,
   endpoint: string,
   context?: unknown,
+  { sharedFallback = false }: { sharedFallback?: boolean } = {},
 ): { allowed: boolean; resetTime?: number; unavailable?: boolean } {
   const clientIP = getTrustedClientIP(request, context);
 
-  if (!clientIP) {
+  if (!clientIP && !sharedFallback) {
     return { allowed: false, unavailable: true };
   }
 
-  const key = `${clientIP}:${endpoint}`;
+  /*
+   * Without a trusted client IP, `sharedFallback` keys all callers into one
+   * anonymous bucket: brute-force throttling never turns off, at the cost of
+   * a shared limit (one source of failures delays everyone on that bucket).
+   */
+  const key = `${clientIP ?? 'anonymous'}:${endpoint}`;
 
   // Find matching rate limit rule: exact match first, then specific prefix, then generic wildcard
   const entries = Object.entries(RATE_LIMITS);

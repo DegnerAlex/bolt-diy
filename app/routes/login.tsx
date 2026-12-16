@@ -41,13 +41,14 @@ export async function action({ request, context }: ActionFunctionArgs) {
   }
 
   /*
-   * Throttle guessing: 10 attempts per 5 minutes per IP (same rate-limit store
-   * the API routes use). When no trusted client IP is configured, skip the
-   * limiter rather than locking the whole instance out.
+   * Throttle guessing: 10 attempts per 5 minutes (same rate-limit store the
+   * API routes use). When no trusted client IP is resolvable, all attempts
+   * share one anonymous bucket — the limiter never turns off, at the cost of
+   * a shared limit (one source of failures delays everyone).
    */
-  const rateLimit = checkRateLimit(request, '/login', context);
+  const rateLimit = checkRateLimit(request, '/login', context, { sharedFallback: true });
 
-  if (!rateLimit.unavailable && !rateLimit.allowed) {
+  if (!rateLimit.allowed) {
     return data({ error: 'Too many attempts. Please try again later.' }, { status: 429 });
   }
 

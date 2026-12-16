@@ -94,6 +94,29 @@ describe('security middleware', () => {
 
       expect(checkRateLimit(request, '/api/chat')).toEqual({ allowed: false, unavailable: true });
     });
+
+    it('throttles a shared anonymous bucket when no IP is resolvable and sharedFallback is on', () => {
+      const request = new Request('https://example.com/login', { method: 'POST' });
+
+      // No context: /login allows 10 attempts per 5 minutes
+      for (let i = 0; i < 10; i++) {
+        const result = checkRateLimit(request, '/login', undefined, { sharedFallback: true });
+
+        expect(result.allowed).toBe(true);
+        expect(result.unavailable).toBeUndefined();
+      }
+
+      const blocked = checkRateLimit(request, '/login', undefined, { sharedFallback: true });
+
+      expect(blocked.allowed).toBe(false);
+      expect(blocked.resetTime).toBeGreaterThan(Date.now());
+    });
+
+    it('stays unavailable for other endpoints without an IP, even with sharedFallback off', () => {
+      const request = new Request('https://example.com/api/chat', { method: 'POST' });
+
+      expect(checkRateLimit(request, '/api/chat')).toEqual({ allowed: false, unavailable: true });
+    });
   });
 
   describe('createSecurityHeaders', () => {
