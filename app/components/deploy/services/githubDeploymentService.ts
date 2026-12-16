@@ -1,6 +1,7 @@
 import { Octokit } from '@octokit/rest';
 import { GitHubAuthDialog } from '~/components/@settings/tabs/github/components/GitHubAuthDialog';
 import type { DeploymentService, BaseRepository, DeploymentConnection } from '~/components/deploy/shared/types';
+import { isBinaryDeployPath } from '~/components/deploy/deployUtils';
 import { getLocalStorage } from '~/lib/persistence/localStorage';
 import type { GitHubRepoInfo } from '~/types/GitHub';
 
@@ -232,18 +233,24 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
       fileEntries.map(async ([path, content], index) => {
         onProgress?.(index + 1, fileEntries.length);
 
-        // `encoding: 'utf-8'` handles any Unicode content; `btoa` would throw
-        // on characters outside Latin-1.
+        /*
+         * `encoding: 'utf-8'` handles any Unicode content; `btoa` would throw
+         * on characters outside Latin-1. Binary assets were collected as
+         * base64 strings (see getAllFiles), so they are pushed with the
+         * GitHub blob base64 encoding.
+         */
+        const isBinary = isBinaryDeployPath(path);
         const { data } = await octokit.git.createBlob({
           owner,
           repo: repoName,
           content,
-          encoding: 'utf-8',
+          encoding: isBinary ? 'base64' : 'utf-8',
         });
 
         pushedFiles.push({
           path,
-          size: new Blob([content]).size,
+          // base64 strings are ~4/3 of the raw bytes
+          size: isBinary ? Math.floor((content.length * 3) / 4) : new Blob([content]).size,
         });
 
         return {

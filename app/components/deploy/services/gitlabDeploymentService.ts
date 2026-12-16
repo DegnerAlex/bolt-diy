@@ -1,5 +1,6 @@
 import { GitLabAuthDialog } from '~/components/@settings/tabs/gitlab/components/GitLabAuthDialog';
 import type { DeploymentService, BaseRepository, DeploymentConnection } from '~/components/deploy/shared/types';
+import { isBinaryDeployPath } from '~/components/deploy/deployUtils';
 import { getLocalStorage } from '~/lib/persistence/localStorage';
 import { GitLabApiService } from '~/lib/services/gitlabApiService';
 
@@ -154,7 +155,8 @@ export class GitLabDeploymentService implements DeploymentService<GitLabReposito
     // Build the list of pushed files
     const pushedFiles = Object.entries(files).map(([path, content]) => ({
       path,
-      size: new TextEncoder().encode(content).length,
+      // base64 strings are ~4/3 of the raw bytes
+      size: isBinaryDeployPath(path) ? Math.floor((content.length * 3) / 4) : new TextEncoder().encode(content).length,
     }));
 
     // Report progress

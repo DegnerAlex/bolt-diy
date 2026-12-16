@@ -3,6 +3,18 @@ import { getLocalStorage, setLocalStorage } from '~/lib/persistence/localStorage
 
 const MAX_BUILD_OUTPUT_CHARS = 4000;
 
+/**
+ * Binary asset extensions that must not be read as text on deploy: the
+ * WebContainer fs would produce empty/corrupted strings, and the GitHub/GitLab
+ * blob APIs accept base64-encoded binaries.
+ */
+const BINARY_DEPLOY_EXTENSIONS = /\.(png|jpe?g|gif|webp|avif|ico|bmp|tiff?|mp4|webm|mp3|wav|ogg|pdf|zip|gz|woff2?|ttf|otf|eot)$/i;
+
+/** Whether a deploy file path holds binary content (pushed as base64). */
+export function isBinaryDeployPath(path: string): boolean {
+  return BINARY_DEPLOY_EXTENSIONS.test(path);
+}
+
 export function formatBuildFailureOutput(output?: string) {
   const trimmed = output?.trim();
 

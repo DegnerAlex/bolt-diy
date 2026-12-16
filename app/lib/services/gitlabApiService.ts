@@ -1,3 +1,4 @@
+import { isBinaryDeployPath } from '~/components/deploy/deployUtils';
 import type {
   GitLabUserResponse,
   GitLabProjectInfo,
@@ -472,6 +473,8 @@ export class GitLabApiService {
       action: 'create' as const, // Start with create, we'll handle conflicts in the API response
       file_path: filePath,
       content,
+      // Binary assets are collected as base64 strings (see getAllFiles)
+      encoding: isBinaryDeployPath(filePath) ? ('base64' as const) : undefined,
     }));
 
     const commitRequest: GitLabCommitRequest = {
@@ -489,6 +492,7 @@ export class GitLabApiService {
           action: 'update' as const,
           file_path: filePath,
           content,
+          encoding: isBinaryDeployPath(filePath) ? ('base64' as const) : undefined,
         }));
 
         const updateCommitRequest: GitLabCommitRequest = {

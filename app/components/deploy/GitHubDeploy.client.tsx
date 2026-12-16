@@ -5,6 +5,7 @@ import {
   formatBuildFailureOutput,
   resolveDeployConnection,
   ensureDeployConnection,
+  isBinaryDeployPath,
 } from './deployUtils';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { ActionCallbackData } from '~/lib/runtime/message-parser';
@@ -118,13 +119,21 @@ export function useGitHubDeploy() {
           }
 
           if (entry.isFile()) {
-            // Skip binary files, large files and other common excludes
+            // Skip noise files and env files
             if (entry.name.endsWith('.DS_Store') || entry.name.endsWith('.log') || entry.name.startsWith('.env')) {
               continue;
             }
 
             try {
-              const content = await container.fs.readFile(fullPath, 'utf-8');
+              /*
+               * Binary assets must be read as base64: reading them as utf-8
+               * yields empty/corrupted strings, which is how deployed images
+               * ended up 0 bytes. The blob APIs accept base64 binaries.
+               */
+              const isBinary = isBinaryDeployPath(relativePath);
+              const content = isBinary
+                ? await container.fs.readFile(fullPath, 'base64')
+                : await container.fs.readFile(fullPath, 'utf-8');
 
               // Store the file with its relative path, not the full system path
               files[relativePath] = content;

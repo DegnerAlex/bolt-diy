@@ -6,6 +6,7 @@ import {
   resolveDeployConnection,
   ensureDeployConnection,
 } from './deployUtils';
+import { isBinaryDeployPath } from './deployUtils';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { ActionCallbackData } from '~/lib/runtime/message-parser';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -118,13 +119,18 @@ export function useGitLabDeploy() {
           }
 
           if (entry.isFile()) {
-            // Skip binary files, large files and other common excludes
+            // Skip noise files and env files
             if (entry.name.endsWith('.DS_Store') || entry.name.endsWith('.log') || entry.name.startsWith('.env')) {
               continue;
             }
 
             try {
-              const content = await container.fs.readFile(fullPath, 'utf-8');
+              // Binary assets must be read as base64 (utf-8 corrupts them);
+              // the GitLab commit API accepts base64-encoded files.
+              const isBinary = isBinaryDeployPath(relativePath);
+              const content = isBinary
+                ? await container.fs.readFile(fullPath, 'base64')
+                : await container.fs.readFile(fullPath, 'utf-8');
 
               // Store the file with its relative path, not the full system path
               files[relativePath] = content;
