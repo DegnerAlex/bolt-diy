@@ -12,16 +12,17 @@
  *                              (e.g. the packaged Electron build).
  *
  * Deployment notes:
- * - `react-router dev`: put the password in `.env.local` — dotenv loads it into
- *   the build and the `ssr-auth-define` transform (see `vite.config.ts`) bakes
- *   it into the server bundle.
+ * - `react-router dev`: put the password in `.env.local` — the dev server runs
+ *   the middleware in Node, so `process.env` is populated directly.
  * - Docker (`vite preview` / workerd): the worker receives **no** runtime env
  *   bindings from the container — the `dockerstart` script
  *   (`scripts/docker-start.cjs`) bridges this by injecting
  *   `ACCESS_PASSWORD` / `DISABLE_AUTH` from the container env into the
  *   built `build/server/wrangler.json` before the server starts.
- * - Cloudflare Workers: `wrangler secret put ACCESS_PASSWORD` (runtime
- *   bindings take precedence over the baked value).
+ * - Cloudflare Workers: `wrangler secret put ACCESS_PASSWORD`.
+ *
+ * Both values are **runtime-only**: nothing is baked into the bundle at
+ * build time.
  */
 
 import type { MiddlewareFunction } from 'react-router';
@@ -63,28 +64,6 @@ function readProcessEnv(): ReadEnv {
   return (name) => (typeof process !== 'undefined' ? process.env[name] : undefined);
 }
 
-/*
- * Build-time fallbacks injected by the `ssr-auth-define` transform in
- * `vite.config.ts` (ambient declarations in `types/access-gate.d.ts`).
- *
- * They exist only in the server bundle: the transform skips the client
- * environment, and builds that do not run the transform (e.g. the Electron
- * build) leave the identifiers undefined, which the `typeof` guards tolerate.
- */
-function readBakedAuthValues(): { accessPassword?: string; disableAuth: boolean } {
-  const values: { accessPassword?: string; disableAuth: boolean } = { disableAuth: false };
-
-  if (typeof __BOLT_ACCESS_PASSWORD === 'string' && __BOLT_ACCESS_PASSWORD.length > 0) {
-    values.accessPassword = __BOLT_ACCESS_PASSWORD;
-  }
-
-  if (typeof __BOLT_DISABLE_AUTH === 'string' && __BOLT_DISABLE_AUTH === 'true') {
-    values.disableAuth = true;
-  }
-
-  return values;
-}
-
 function readEnvVar(env: unknown, name: string): string | undefined {
   return readCloudflareEnv(env)(name) ?? readProcessEnv()(name);
 }
@@ -97,13 +76,11 @@ function readEnvVar(env: unknown, name: string): string | undefined {
  * working, where only `process.env` is populated.
  */
 export function getAuthConfig(env: unknown): AuthConfig {
-  const baked = readBakedAuthValues();
-
-  if (readEnvVar(env, 'DISABLE_AUTH') === 'true' || baked.disableAuth) {
+  if (readEnvVar(env, 'DISABLE_AUTH') === 'true') {
     return { enabled: false };
   }
 
-  const password = readEnvVar(env, 'ACCESS_PASSWORD') ?? baked.accessPassword;
+  const password = readEnvVar(env, 'ACCESS_PASSWORD');
 
   return { enabled: Boolean(password), password: password || undefined };
 }

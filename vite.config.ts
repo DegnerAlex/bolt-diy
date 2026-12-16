@@ -11,59 +11,6 @@ const ReactCompilerConfig = {
 };
 
 /*
- * Build-time constants for the access gate (app/lib/.server/auth.ts).
- *
- * The gate configuration has to exist inside the workerd bundle. Runtime env
- * bindings reach the worker on Cloudflare, but under `vite preview` (the
- * Docker production server) the worker sees *no* bindings and an empty
- * `process.env` — the only channel is the bundle itself. Baking the values
- * into the **server** bundle (never the client one) fills that gap; runtime
- * bindings still take precedence.
- *
- * Implemented as a transform rather than `environments.ssr.define` because
- * React Router names its server-bundle environments `ssrBundle_*` when server
- * bundles are in play, so a static `ssr` define never matches.
- *
- * dotenv already loaded `.env.local` / `.env` above.
- */
-function ssrAuthDefine() {
-  const defines: Record<string, string> = {
-    __BOLT_ACCESS_PASSWORD: JSON.stringify(process.env.ACCESS_PASSWORD ?? ''),
-    __BOLT_DISABLE_AUTH: JSON.stringify(process.env.DISABLE_AUTH ?? ''),
-  };
-
-  const keys = Object.keys(defines);
-
-  return {
-    name: 'ssr-auth-define',
-    transform: {
-      order: 'pre',
-      handler(code: string, _id: string) {
-        /*
-         * `client` is the only environment whose output is served to browsers;
-         * everything else here (ssr, ssrBundle_*) is server-only.
-         */
-        if ((this as { environment?: { name?: string } }).environment?.name === 'client') {
-          return undefined;
-        }
-
-        if (!keys.some((key) => code.includes(key))) {
-          return undefined;
-        }
-
-        let next = code;
-
-        for (const key of keys) {
-          next = next.replaceAll(new RegExp(`\\b${key}\\b`, 'g'), defines[key]);
-        }
-
-        return { code: next, map: null };
-      },
-    },
-  };
-}
-
-/*
  * Prevent miniflare from making an external network request to workers.cloudflare.com
  * for Request.cf during local dev, which causes 3-second TimeoutError warnings.
  */
@@ -278,7 +225,6 @@ export default defineConfig((config) => {
       browserPolyfills(),
       config.mode !== 'test' && cloudflare({ viteEnvironment: { name: 'ssr' } }),
       config.mode !== 'test' && reactRouter(),
-      ssrAuthDefine(),
       UnoCSS(),
       chrome129IssuePlugin(),
       config.mode === 'production' && optimizeCssModules({ apply: 'build' }),

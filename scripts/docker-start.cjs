@@ -19,8 +19,8 @@
  *
  *   docker run -e OPENAI_API_KEY=... -e ACCESS_PASSWORD=... ...
  *
- * Values passed at `docker run` time always win over anything baked into the
- * image at build time.
+ * Auth variables (`ACCESS_PASSWORD`, `DISABLE_AUTH`) are runtime-only: there
+ * is no build-time baked value to fall back on.
  */
 
 const { spawn } = require('node:child_process');

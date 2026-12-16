@@ -1,11 +1,8 @@
 /*
- * Access-gate build-time constants (`app/lib/.server/auth.ts`).
+ * Access-gate environment variables (`app/lib/.server/auth.ts`).
  *
- * Injected by the `ssr-auth-define` transform in `vite.config.ts` into the
- * server bundle only — the client environment is skipped, so the values never
- * reach browser code. Builds that do not run the transform (e.g. the Electron
- * build) leave the identifiers undefined at runtime; the consuming code guards
- * with `typeof` for exactly that reason.
+ * Both `ACCESS_PASSWORD` and `DISABLE_AUTH` are runtime-only: they reach the
+ * worker through runtime env bindings (Cloudflare), the `dockerstart` script
+ * injection in Docker (`scripts/docker-start.cjs`), or `process.env` in dev.
+ * Nothing is baked into the bundle at build time.
  */
-declare const __BOLT_ACCESS_PASSWORD: string | undefined;
-declare const __BOLT_DISABLE_AUTH: string | undefined;

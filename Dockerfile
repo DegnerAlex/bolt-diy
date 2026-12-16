@@ -52,20 +52,11 @@ ENV WRANGLER_SEND_METRICS=false \
     DEFAULT_NUM_CTX=${DEFAULT_NUM_CTX} \
     RUNNING_IN_DOCKER=true
 
-# Access-gate password for the frontend (optional). Leave empty to keep the
-# app public.
-#
-# Runtime (`docker run -e ACCESS_PASSWORD=...`, docker-compose env) works: the
-# `dockerstart` script injects container env into the built Worker config
-# before starting the preview server (see scripts/docker-start.cjs).
-# Build-time (`--build-arg ACCESS_PASSWORD=...`) also works as a fallback —
-# the value is baked into the server bundle, and runtime env wins.
-# docker build --build-arg ACCESS_PASSWORD=... (avoid putting it in shell history)
-ARG ACCESS_PASSWORD
-ARG DISABLE_AUTH
-
-ENV ACCESS_PASSWORD=${ACCESS_PASSWORD} \
-    DISABLE_AUTH=${DISABLE_AUTH}
+# Access-gate variables (`ACCESS_PASSWORD`, `DISABLE_AUTH`) are runtime-only:
+# pass them via `docker run -e` / docker-compose env — the `dockerstart`
+# script injects container env into the built Worker config before starting
+# the preview server (see scripts/docker-start.cjs). Nothing is baked at
+# build time.
 
 # Note: API keys should be provided at runtime via docker run -e or docker-compose
 # Example: docker run -e OPENAI_API_KEY=your_key_here ...
