@@ -312,7 +312,7 @@ export const CodeMirrorEditor = memo(
 
     return (
       <div className={classNames('relative h-full', className)}>
-        {doc?.isBinary && <BinaryContent />}
+        {doc?.isBinary && <BinaryContent doc={doc} />}
         <div className="h-full overflow-hidden" ref={containerRef} />
       </div>
     );
