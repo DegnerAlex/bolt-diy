@@ -783,7 +783,11 @@ export class FilesStore {
     }
   }
 
-  async createFile(filePath: string, content: string | Uint8Array = '') {
+  async createFile(
+    filePath: string,
+    content: string | Uint8Array = '',
+    { markModified = true }: { markModified?: boolean } = {},
+  ) {
     const webcontainer = await this.#webcontainer;
 
     try {
@@ -804,7 +808,15 @@ export class FilesStore {
       const isBinary = content instanceof Uint8Array;
 
       if (isBinary) {
-        await webcontainer.fs.writeFile(relativePath, Buffer.from(content));
+        /*
+         * Write a plain Uint8Array: the Buffer shim cannot be structured-
+         * cloned through the WebContainer fs bridge and lands as a 0-byte
+         * file (this is how dropped images used to arrive empty). The
+         * action-runner writes git-imported binaries the same way.
+         */
+        const bytes = new Uint8Array(Buffer.from(content));
+
+        await webcontainer.fs.writeFile(relativePath, bytes);
 
         const base64Content = Buffer.from(content).toString('base64');
         this.files.setKey(filePath, {
@@ -814,7 +826,9 @@ export class FilesStore {
           isLocked: false,
         });
 
-        this.#modifiedFiles.set(filePath, base64Content);
+        if (markModified) {
+          this.#modifiedFiles.set(filePath, base64Content);
+        }
       } else {
         await webcontainer.fs.writeFile(relativePath, content as string);
 
@@ -825,7 +839,9 @@ export class FilesStore {
           isLocked: false,
         });
 
-        this.#modifiedFiles.set(filePath, content as string);
+        if (markModified) {
+          this.#modifiedFiles.set(filePath, content as string);
+        }
       }
 
       logger.info(`File created: ${filePath}`);

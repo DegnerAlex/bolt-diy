@@ -6,9 +6,10 @@ import Cookies from 'js-cookie';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
+import { path } from '~/utils/path';
 import { BaseChat } from './BaseChat';
 import { loadTranscript } from './load-transcript';
-import { createMessageParts, filesToFileParts } from './message-attachments';
+import { createMessageParts, decodeDataUrl, filesToFileParts } from './message-attachments';
 import { shouldContinueAfterToolResults } from './toolActivity';
 import { isProjectTool, useChatToolOutput } from './useChatToolOutput';
 import { Menu } from '~/components/sidebar/Menu.client';
@@ -868,6 +869,14 @@ export const ChatImpl = memo(
         setMessages(messages.slice(0, -1));
       }
 
+      /*
+       * Chat images travel to the model as data URLs, but the project never
+       * saw them. Materialize the attachments into the WebContainer so they
+       * become real files (workbench, snapshots, deploys). Not flagged as
+       * model modifications, so they are not re-emitted as text artifacts.
+       */
+      await saveAttachmentsToProject();
+
       const modifiedFiles = workbenchStore.getModifiedFiles();
 
       chatStore.setKey('aborted', false);
@@ -907,6 +916,50 @@ export const ChatImpl = memo(
         ...createMessage({ role: 'user', text }),
         parts: [...createMessageParts(text, imageDataList), ...fileParts],
       } as unknown as UIMessage;
+    };
+
+    const ATTACHMENTS_DIR = 'attachments';
+
+    /**
+     * Writes the attached images into the WebContainer (attachments/ folder).
+     * Only when a project already exists — on the very first message the
+     * project is generated after the send.
+     */
+    const saveAttachmentsToProject = async () => {
+      if (!chatStarted) {
+        return;
+      }
+
+      try {
+        let counter = 0;
+
+        for (const imageData of imageDataList) {
+          counter += 1;
+          const { bytes, extension } = decodeDataUrl(imageData);
+
+          await workbenchStore.createFile(
+            path.join(ATTACHMENTS_DIR, `image-${counter}-${Date.now()}.${extension}`),
+            bytes,
+            { markModified: false, selectFile: false },
+          );
+        }
+
+        for (const file of uploadedFiles) {
+          if (!file.type.startsWith('image/')) {
+            continue;
+          }
+
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const safeName = file.name.replace(/[^\w.-]/g, '_');
+
+          await workbenchStore.createFile(path.join(ATTACHMENTS_DIR, `${Date.now()}-${safeName}`), bytes, {
+            markModified: false,
+            selectFile: false,
+          });
+        }
+      } catch (error) {
+        console.error('Could not save chat attachments into the project:', error);
+      }
     };
 
     /**

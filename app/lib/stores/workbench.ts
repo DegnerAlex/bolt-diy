@@ -535,11 +535,17 @@ export class WorkbenchStore {
     return this.#filesStore.clearAllLocksForCurrentChat();
   }
 
-  async createFile(filePath: string, content: string | Uint8Array = '') {
-    try {
-      const success = await this.#filesStore.createFile(filePath, content);
+  async createFile(
+    filePath: string,
+    content: string | Uint8Array = '',
+    options: { markModified?: boolean; selectFile?: boolean } = {},
+  ) {
+    const { markModified = true, selectFile = true } = options;
 
-      if (success) {
+    try {
+      const success = await this.#filesStore.createFile(filePath, content, { markModified });
+
+      if (success && selectFile) {
         this.setSelectedFile(filePath);
 
         /*
@@ -553,8 +559,7 @@ export class WorkbenchStore {
         }
       }
 
-      return success;
-    } catch (error) {
+      return success;    } catch (error) {
       console.error('Failed to create file:', error);
       throw error;
     }

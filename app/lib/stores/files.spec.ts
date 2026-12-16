@@ -9,6 +9,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('writes dropped binaries as plain Uint8Array, not the Buffer shim (0-byte fix)', async () => {
+  vi.stubGlobal('self', globalThis);
+
+  const workdir = '/home/project';
+  const writeFile = vi.fn<(path: string, content: unknown) => Promise<void>>(async () => undefined);
+  const container = { workdir, fs: { writeFile }, internal: { watchPaths: vi.fn() } } as unknown as WebContainer;
+  const store = new FilesStore(Promise.resolve(container));
+
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  await store.createFile(`${workdir}/dropped.png`, bytes, { markModified: false });
+
+  const [passedPath, passedContent] = writeFile.mock.calls[0] as [string, unknown];
+
+  // The fs bridge drops Buffer instances on the floor (0-byte files); only a
+  // real Uint8Array survives the structured clone.
+  expect(passedPath).toBe('dropped.png');
+  expect(passedContent).toBeInstanceOf(Uint8Array);
+  expect((passedContent as Uint8Array).constructor.name).toBe('Uint8Array');
+  expect(Array.from(passedContent as Uint8Array)).toEqual(Array.from(bytes));
+  expect(store.getFile(`${workdir}/dropped.png`)?.isBinary).toBe(true);
+});
+
 it('saves any text into an existing empty file and can clear and refill it (8deee04)', async () => {
   vi.stubGlobal('self', globalThis);
 

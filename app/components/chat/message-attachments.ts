@@ -1,5 +1,21 @@
 import type { AnyPart } from '~/lib/persistence/messageMigration';
 
+/** Decodes a data URL into raw bytes plus a sensible file extension. */
+export function decodeDataUrl(dataUrl: string): { bytes: Uint8Array; extension: string } {
+  const [meta = '', base64 = ''] = dataUrl.split(',');
+  const mime = meta.split(':')[1]?.split(';')[0] || 'image/png';
+  const subtype = (mime.split('/')[1] || 'png').split('+')[0];
+  const extension = subtype === 'jpeg' ? 'jpg' : subtype || 'png';
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+
+  return { bytes, extension };
+}
+
 export const createMessageParts = (text: string, images: string[] = []): AnyPart[] => {
   const parts: AnyPart[] = [
     {
