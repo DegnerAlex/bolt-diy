@@ -1,10 +1,10 @@
 services:
   app-prod:
-    image: bolt-ai:production
+    image: bolt-me:production
     build:
       context: .
       dockerfile: Dockerfile
-      target: bolt-ai-production
+      target: bolt-me-production
     ports:
       - '5173:5173'
     env_file: 

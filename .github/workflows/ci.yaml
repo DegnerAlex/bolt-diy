@@ -80,12 +80,12 @@ jobs:
       - name: Validate Docker production build
         run: |
           echo "🐳 Testing Docker production target..."
-          docker build --target bolt-ai-production -t bolt-ai:ci . --no-cache --progress=plain
+          docker build --target bolt-me-production -t bolt-me:ci . --no-cache --progress=plain
           echo "✅ Production target builds successfully"
 
       - name: Smoke test production container
         run: |
-          container_id=$(docker run -d -p 127.0.0.1:5173:5173 bolt-ai:ci)
+          container_id=$(docker run -d -p 127.0.0.1:5173:5173 bolt-me:ci)
           trap 'docker logs "$container_id"; docker rm -f "$container_id"' EXIT
           for attempt in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:5173/ -o /dev/null; then
