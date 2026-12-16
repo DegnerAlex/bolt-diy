@@ -23,6 +23,8 @@ export interface IProviderSetting {
   OPENAI_LIKE_API_MODELS?: string;
   DIGITALOCEAN_API_MODELS?: string;
   DIGITALOCEAN_API_BASE_URL?: string;
+  OPENCODE_API_MODELS?: string;
+  OPENCODE_API_BASE_URL?: string;
 }
 
 export type IProviderConfig = ProviderInfo & {

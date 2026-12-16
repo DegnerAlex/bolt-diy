@@ -857,6 +857,24 @@ export const PROVIDER_METADATA = {
 
     staticModels: [],
   },
+  OpenCodeGo: {
+    name: 'OpenCodeGo',
+
+    getApiKeyLink: 'https://opencode.ai/v2/docs/console/go/',
+
+    labelForGetApiKey: 'Get OpenCode API Key',
+
+    icon: 'i-ph:rocket-launch',
+
+    config: {
+      baseUrlKey: 'OPENCODE_API_BASE_URL',
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      apiTokenKey: 'OPENCODE_API_KEY',
+      modelsKey: 'OPENCODE_API_MODELS',
+    },
+
+    staticModels: [],
+  },
   OpenAILike: {
     name: 'OpenAILike',
 

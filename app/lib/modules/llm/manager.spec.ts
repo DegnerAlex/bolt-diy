@@ -115,6 +115,7 @@ describe('LLMManager', () => {
       'Ollama',
       'OpenAI',
       'OpenAILike',
+      'OpenCodeGo',
       'OpenRouter',
       'Perplexity',
       'Together',
@@ -123,7 +124,7 @@ describe('LLMManager', () => {
     ]);
   });
 
-  it('registers all 23 providers including newly restored ones', () => {
+  it('registers all 24 providers including newly restored ones', () => {
     const manager = LLMManager.getInstance({});
     const names = manager.getAllProviders().map((p) => p.name);
 
@@ -134,7 +135,7 @@ describe('LLMManager', () => {
     expect(names).toContain('HuggingFace');
     expect(names).toContain('Cohere');
     expect(names).toContain('Mistral');
-    expect(names.length).toBe(23);
+    expect(names.length).toBe(24);
   });
 
   it('exposes each enabled provider via getProvider', () => {
