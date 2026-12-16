@@ -149,7 +149,7 @@ services:
 
   app-prebuild:
     # Published by .github/workflows/docker.yaml (Docker Publish)
-    image: ghcr.io/degneralex/bolt.diy:latest
+    image: ghcr.io/degneralex/bolt-diy:latest
     ports:
       - '5173:5173'
     environment:
