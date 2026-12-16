@@ -35,7 +35,7 @@ RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm run build
 # ---- production stage ----
 # Vite preview loads vite.config.ts and its plugins at runtime, so it needs the
 # build dependencies as well as the production dependencies.
-FROM build AS bolt-me-production
+FROM build AS bolt-ai-production
 WORKDIR /app
 
 ENV NODE_ENV=production

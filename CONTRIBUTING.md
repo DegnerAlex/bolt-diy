@@ -171,7 +171,7 @@ pnpm run dockerbuild
 **Option 2: Direct Docker Build Command**
 
 ```bash
-docker build -t bolt-me:development . --target development
+docker build -t bolt-ai:development . --target development
 ```
 
 **Option 3: Docker Compose Profile**
@@ -183,7 +183,7 @@ docker compose --profile development up
 #### Running the Development Container
 
 ```bash
-docker run -p 5173:5173 --env-file .env.local bolt-me:development
+docker run -p 5173:5173 --env-file .env.local bolt-ai:development
 ```
 
 ---
@@ -202,7 +202,7 @@ pnpm run dockerbuild:prod
 **Option 2: Direct Docker Build Command**
 
 ```bash
-docker build . --target bolt-me-production
+docker build . --target bolt-ai-production
 ```
 
 **Option 3: Docker Compose Profile**
@@ -214,7 +214,7 @@ docker compose --profile production up
 #### Running the Production Container
 
 ```bash
-docker run -p 5173:5173 --env-file .env.local bolt-me:production
+docker run -p 5173:5173 --env-file .env.local bolt-ai:production
 ```
 
 ---

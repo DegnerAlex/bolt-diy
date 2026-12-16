@@ -123,8 +123,8 @@ describe('build and release configuration', () => {
       ),
     );
 
-    expect(composeTargets).toContain('bolt-me-production');
-    expect(workflowTargets).toContain('bolt-me-production');
+    expect(composeTargets).toContain('bolt-ai-production');
+    expect(workflowTargets).toContain('bolt-ai-production');
 
     for (const target of [...composeTargets, ...workflowTargets]) {
       expect(stages.has(target), target).toBe(true);
