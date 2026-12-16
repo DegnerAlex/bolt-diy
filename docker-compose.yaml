@@ -70,7 +70,7 @@ services:
       - production
 
   app-dev:
-    image: bolt-me:development
+    image: bolt-ai:development
     build:
       context: .
       dockerfile: Dockerfile
