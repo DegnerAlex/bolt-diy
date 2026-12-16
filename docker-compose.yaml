@@ -148,7 +148,8 @@ services:
     profiles: ['development', 'default']
 
   app-prebuild:
-    image: ghcr.io/stackblitz-labs/bolt.diy:latest
+    # Published by .github/workflows/docker.yaml (Docker Publish)
+    image: ghcr.io/degneralex/bolt.diy:latest
     ports:
       - '5173:5173'
     environment:
