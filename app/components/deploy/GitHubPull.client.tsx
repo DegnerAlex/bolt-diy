@@ -174,12 +174,34 @@ export function useGitHubPull() {
     try {
       const container = await webcontainer;
 
-      // The clone reuses the same workdir, which must be empty: wipe its
-      // contents. WebContainer fs paths are relative to the workdir —
-      // '/' is the workspace root here.
+      /*
+       * The clone reuses the same workdir, which must be cleared of tracked
+       * content. WebContainer fs paths are relative to the workdir — '/' is
+       * the workspace root here.
+       *
+       * `node_modules` is preserved: a running dev server loses its modules
+       * the moment they are deleted ("Failed to resolve import
+       * react/jsx-dev-runtime"), and reinstalling after every pull would be
+       * unacceptable. Local `.env*` files survive too — they are deployment
+       * configuration the repository does not track.
+       */
+      /*
+       * Dependency manifests are compared after the clone: when they changed,
+       * the preserved node_modules may be out of sync with the new lockfile.
+       */
+      const readRootFile = (file: string) =>
+        container.fs.readFile(file, 'utf-8').catch(() => undefined);
+      const previousPackageJson = await readRootFile('package.json');
+      const previousLockfile = await readRootFile('package-lock.json');
+
+      const preserve = new Set(['node_modules', '.env', '.env.local']);
       const entries = await container.fs.readdir('/');
 
       for (const entry of entries) {
+        if (preserve.has(entry)) {
+          continue;
+        }
+
         await container.fs.rm(entry, { recursive: true, force: true });
       }
 
@@ -246,6 +268,15 @@ export function useGitHubPull() {
       upstreamChanged.set(false);
 
       toast.success(`Workspace updated from ${current.owner}/${current.repo} (${branch})`);
+
+      const dependenciesChanged =
+        previousPackageJson !== data['package.json']?.data || previousLockfile !== data['package-lock.json']?.data;
+
+      if (dependenciesChanged) {
+        toast.info('Dependencies may have changed — run `npm install` in the terminal and restart the dev server.', {
+          autoClose: 10000,
+        });
+      }
 
       return true;
     } catch (error) {
