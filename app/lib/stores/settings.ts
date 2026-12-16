@@ -58,14 +58,14 @@ const AUTO_ENABLED_KEY = 'auto_enabled_providers';
 const isBrowser = typeof window !== 'undefined';
 
 // Interface for configured provider info from server
-interface ConfiguredProvider {
+export interface ConfiguredProvider {
   name: string;
   isConfigured: boolean;
   configMethod: 'environment' | 'none';
 }
 
 // Fetch configured providers from server
-const fetchConfiguredProviders = async (): Promise<ConfiguredProvider[]> => {
+export const fetchConfiguredProviders = async (): Promise<ConfiguredProvider[]> => {
   try {
     const response = await fetch('/api/configured-providers');
 

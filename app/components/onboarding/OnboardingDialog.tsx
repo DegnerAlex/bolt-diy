@@ -6,7 +6,7 @@ import { setSecureCookie } from '~/lib/api/secure-cookies';
 import type { MCPConfig } from '~/lib/services/mcpService';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { DEFAULT_AVATARS, DEFAULT_AVATAR, updateProfile } from '~/lib/stores/profile';
-import { providersStore, updateProviderSettings } from '~/lib/stores/settings';
+import { providersStore, fetchConfiguredProviders, updateProviderSettings } from '~/lib/stores/settings';
 import { setTheme, themeStore } from '~/lib/stores/theme';
 import { THEMES, type Theme } from '~/types/theme';
 import { PROVIDER_LIST } from '~/utils/constants';
@@ -60,6 +60,46 @@ export default function OnboardingDialog({ onComplete }: { onComplete: () => voi
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  /*
+   * Providers already configured via environment variables (`.env` /
+   * container env). When at least one exists, the provider setup step is
+   * skipped — there is nothing to paste — and those providers are enabled
+   * right away so the chat has a working model list from the first launch.
+   */
+  const [envConfiguredProviders, setEnvConfiguredProviders] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+
+    void (async () => {
+      const configured = await fetchConfiguredProviders();
+
+      if (!active) {
+        return;
+      }
+
+      const names = configured
+        .filter((provider) => provider.isConfigured && provider.configMethod === 'environment')
+        .map((provider) => provider.name);
+
+      if (names.length === 0) {
+        return;
+      }
+
+      setEnvConfiguredProviders(names);
+
+      names.forEach((name) => {
+        if (!providersStore.get()[name]?.settings.enabled) {
+          updateProviderSettings(name, { enabled: true });
+        }
+      });
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const initializeMcp = useMCPStore((store) => store.initialize);
   const updateMcpSettings = useMCPStore((store) => store.updateSettings);
   const mcpInitialized = useMCPStore((store) => store.isInitialized);
@@ -92,11 +132,15 @@ export default function OnboardingDialog({ onComplete }: { onComplete: () => voi
     /*
      * Onboarding is an explicit provider selection step. Start with every
      * provider disabled and enable only the selected provider when a key was
-     * supplied. Users can enable additional providers later in Settings.
+     * supplied. Providers configured via environment variables stay enabled
+     * regardless (the interactive step is normally skipped for them anyway).
+     * Users can enable additional providers later in Settings.
      */
     const currentProviders = providersStore.get();
     Object.keys(currentProviders).forEach((name) => {
-      updateProviderSettings(name, { enabled: name === providerName && Boolean(apiKey.trim()) });
+      updateProviderSettings(name, {
+        enabled: envConfiguredProviders.includes(name) || (name === providerName && Boolean(apiKey.trim())),
+      });
     });
 
     const providerSettings = providersStore.get();
@@ -111,10 +155,22 @@ export default function OnboardingDialog({ onComplete }: { onComplete: () => voi
   const next = async () => {
     setError('');
 
-    if (step === 0 && name.trim()) {
-      updateProfile({ username: name.trim(), avatar });
-    } else if (step === 0) {
-      updateProfile({ avatar });
+    if (step === 0) {
+      if (name.trim()) {
+        updateProfile({ username: name.trim(), avatar });
+      } else {
+        updateProfile({ avatar });
+      }
+
+      /*
+       * The environment already provides a configured provider — there is
+       * nothing to select or paste, so jump straight to the MCP step.
+       */
+      if (envConfiguredProviders.length > 0) {
+        setStep(2);
+
+        return;
+      }
     }
 
     if (step === 1) {
@@ -161,6 +217,15 @@ export default function OnboardingDialog({ onComplete }: { onComplete: () => voi
     }
   };
 
+  /*
+   * When the provider setup step is skipped, the dialog renders 3 steps out
+   * of the 4 SETUP_STEPS entries; internal step indices stay unchanged and
+   * only the displayed numbering is shifted.
+   */
+  const skippingProviderSetup = envConfiguredProviders.length > 0;
+  const visibleSteps = skippingProviderSetup ? SETUP_STEPS.filter((_, index) => index !== 1) : SETUP_STEPS;
+  const displayStep = skippingProviderSetup && step > 1 ? step - 1 : step;
+
   return (
     <DialogRoot open>
       <Dialog
@@ -170,13 +235,13 @@ export default function OnboardingDialog({ onComplete }: { onComplete: () => voi
       >
         <div className="mb-5">
           <div className="mb-2 text-xs font-medium text-[#a09baa]">
-            Step {step + 1} of {SETUP_STEPS.length}
+            Step {displayStep + 1} of {visibleSteps.length}
           </div>
           <div className="mb-3 flex gap-1" aria-hidden="true">
-            {SETUP_STEPS.map(({ title }, index) => (
+            {visibleSteps.map(({ title }, index) => (
               <span
                 key={title}
-                className={`h-1 flex-1 rounded-full ${index <= step ? 'bg-[#8b5cf6]' : 'bg-[#393641]'}`}
+                className={`h-1 flex-1 rounded-full ${index <= displayStep ? 'bg-[#8b5cf6]' : 'bg-[#393641]'}`}
               />
             ))}
           </div>

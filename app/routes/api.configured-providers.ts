@@ -18,9 +18,11 @@ export const loader: LoaderFunction = async ({ context }) => {
     const llmManager = LLMManager.getInstance(context?.cloudflare?.env as any);
     const configuredProviders: ConfiguredProvider[] = [];
 
-    // Check each local provider for environment configuration
-    for (const providerName of LOCAL_PROVIDERS) {
-      const providerInstance = llmManager.getProvider(providerName);
+    // Check every registered provider for environment configuration (the
+    // onboarding dialog skips its provider step when any provider is already
+    // configured this way, so cloud providers with keys in `.env` count too).
+    for (const providerInstance of llmManager.getAllProviders()) {
+      const providerName = providerInstance.name;
 
       let isConfigured = false;
       let configMethod: 'environment' | 'none' = 'none';
@@ -103,6 +105,5 @@ export const loader: LoaderFunction = async ({ context }) => {
         isConfigured: false,
         configMethod: 'none' as const,
       })),
-    });
-  }
+    });  }
 };
