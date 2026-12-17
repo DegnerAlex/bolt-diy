@@ -13,6 +13,7 @@ import { resolveGithubToken } from '~/lib/stores/github';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { webcontainer } from '~/lib/webcontainer';
 import { path } from '~/utils/path';
+import { buildImportFiles } from '~/utils/git-import';
 
 /*
  * Pull-from-GitHub support for the Deploy menu.
@@ -235,11 +236,18 @@ export function useGitHubPull() {
 
       const branch = current.branch || (await fetchDefaultBranch(current, token));
 
-      // Rebuild the workbench file map from the fresh clone
+      /*
+       * Rebuild the workbench file map exactly like the repository import:
+       * `buildImportFiles` filters .git internals / node_modules / caches and
+       * splits text files from base64 binaries. Feeding raw clone output
+       * (including .git objects) into the store broke the file tree.
+       */
+      const { files: importedFiles } = buildImportFiles(data, { importBinaries: true });
+
       const filesMap: Record<string, { type: 'folder' } | { type: 'file'; content: string; isBinary: boolean }> = {};
 
-      for (const [relativePath, file] of Object.entries(data)) {
-        const fullPath = path.join(workdir, relativePath);
+      for (const file of importedFiles) {
+        const fullPath = path.join(workdir, file.path);
 
         const parts = fullPath.split('/');
 
@@ -251,15 +259,7 @@ export function useGitHubPull() {
           }
         }
 
-        if (file.data instanceof Uint8Array) {
-          filesMap[fullPath] = {
-            type: 'file',
-            content: Buffer.from(file.data).toString('base64'),
-            isBinary: true,
-          };
-        } else {
-          filesMap[fullPath] = { type: 'file', content: file.data, isBinary: false };
-        }
+        filesMap[fullPath] = { type: 'file', content: file.content, isBinary: file.binary };
       }
 
       workbenchStore.files.set(filesMap);
