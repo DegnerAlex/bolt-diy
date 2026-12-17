@@ -1,4 +1,5 @@
 import { activateConnector } from './connectorActivation';
+import { initializeGitHubConnection } from '~/lib/stores/githubConnection';
 import { useMCPStore } from '~/lib/stores/mcp';
 
 /*
@@ -69,6 +70,14 @@ export async function autoEnableEnvConnectors(): Promise<AutoEnableResult> {
     // (`ensureServerCredential('/api/github-user')`).
     await activateConnector('github');
     setConnectorEnabled('github', true);
+
+    /*
+     * Initialize the connection right away (fetch the user from the
+     * server-side token): ChatBox auto-disables connectors whose
+     * connection is unavailable — without the user loaded, the flag
+     * would be flipped off right after this enable.
+     */
+    await initializeGitHubConnection();
   }
 
   if (!wasAutoEnabled.includes('github')) {
@@ -97,6 +106,16 @@ function scheduleAutoEnable(attemptsLeft: number) {
   }, 2500);
 }
 
-if (isBrowser) {
+/**
+ * Schedule the auto-enable loop. Called explicitly from `app/root.tsx` —
+ * a side-effect-only import of this module is tree-shaken away in the
+ * production bundle (`sideEffects: false` in package.json), which silently
+ * disabled the whole feature there.
+ */
+export function initConnectorAutoEnable() {
+  if (!isBrowser) {
+    return;
+  }
+
   scheduleAutoEnable(5);
 }

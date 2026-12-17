@@ -17,7 +17,7 @@ import { SpeechRecognitionButton } from '~/components/chat/SpeechRecognition';
 import { IconButton } from '~/components/ui/IconButton';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import type { AnyMessage } from '~/lib/persistence/messageMigration';
-import { isGitHubConnected } from '~/lib/stores/githubConnection';
+import { isGitHubConnected, isGitHubConnecting, initializeGitHubConnection } from '~/lib/stores/githubConnection';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
 import { netlifyConnection } from '~/lib/stores/netlify';
@@ -102,6 +102,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
   const supabaseConnected = !!supabaseConnectionState.isConnected;
   const supabaseServerAvailable = useStore(supabaseServerCredentialAvailable);
   const githubConnected = useStore(isGitHubConnected);
+  const githubConnecting = useStore(isGitHubConnecting);
   const gitlabConnected = useStore(isGitLabConnected);
   const vercelConnected = !!useStore(vercelConnection).user;
   const netlifyConnected = !!useStore(netlifyConnection).user;
@@ -154,7 +155,10 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
     }
 
     const availability: Record<ConnectorId, boolean> = {
-      github: githubConnected,
+      // While the server-side credential is being fetched the connection is
+      // "not yet connected", not "unavailable" — do not flip the toggle off
+      // mid-initialization.
+      github: githubConnected || githubConnecting,
       gitlab: gitlabConnected,
       vercel: vercelConnected,
       netlify: netlifyConnected,
@@ -171,6 +175,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
     }
   }, [
     githubConnected,
+    githubConnecting,
     gitlabConnected,
     vercelConnected,
     netlifyConnected,

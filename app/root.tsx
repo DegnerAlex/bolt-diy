@@ -10,7 +10,10 @@ import reactToastifyStyles from 'react-toastify/dist/ReactToastify.css?url';
 import 'virtual:uno.css';
 
 // Auto-enable connectors configured via server-side env (browser only).
-import '~/lib/services/connectorAutoEnable';
+// Explicit call: a side-effect-only import is tree-shaken in production.
+import { initConnectorAutoEnable } from '~/lib/services/connectorAutoEnable';
+
+initConnectorAutoEnable();
 
 const toastAnimation = cssTransition({
   enter: 'animated fadeInRight',
