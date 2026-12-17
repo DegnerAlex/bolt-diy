@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { atom } from 'nanostores';
+import { useCallback } from 'react';
 import { toast } from 'react-toastify';
 // eslint-disable-next-line unicorn/prefer-node-protocol
 import { Buffer } from 'buffer';
@@ -19,11 +20,11 @@ import { buildImportFiles } from '~/utils/git-import';
  * Pull-from-GitHub support for the Deploy menu.
  *
  * Pull keeps the CURRENT chat: the WebContainer workdir is wiped (except
- * node_modules and local .env files) and freshly cloned with the
- * connection/env token — the same clone used by the repository import — then
- * `npm install` runs through the artifact runner (the same machinery the
- * deploy build uses) and the chat snapshot is re-persisted, so the pulled
- * files survive a reload.
+ * local .env files) and freshly cloned with the connection/env token — the
+ * same clone used by the repository import, filtered through the same
+ * `buildImportFiles` pipeline — then `npm install` runs through the artifact
+ * runner, the dev server starts again, and the chat snapshot is re-persisted,
+ * so the pulled files survive a reload.
  *
  * The upstream-change badge (variant C) compares the branch HEAD with the SHA
  * recorded at the last sync.
@@ -113,8 +114,11 @@ export function useGitHubPull() {
   const metadata = useStore(chatMetadata);
   const { gitClone } = useGit();
 
-  const parseCurrentRepo = () => {
-    const url = metadata?.gitUrl;
+  const gitUrl = metadata?.gitUrl;
+  const gitBranch = metadata?.gitBranch;
+
+  const parseCurrentRepo = useCallback(() => {
+    const url = gitUrl;
 
     if (!url) {
       return undefined;
@@ -126,11 +130,11 @@ export function useGitHubPull() {
       return undefined;
     }
 
-    return { ...parsed, url, branch: metadata?.gitBranch || undefined };
-  };
+    return { ...parsed, url, branch: gitBranch || undefined };
+  }, [gitUrl, gitBranch]);
 
   /** Variant C: compare the branch HEAD with the SHA recorded at the last sync. */
-  const checkUpstreamChanges = async () => {
+  const checkUpstreamChanges = useCallback(async () => {
     const current = parseCurrentRepo();
 
     if (!current) {
@@ -155,7 +159,7 @@ export function useGitHubPull() {
     if (headSha) {
       upstreamChanged.set(headSha !== recordedSha);
     }
-  };
+  }, [parseCurrentRepo]);
 
   /** Runs a shell command through the same artifact machinery the deploy build uses. */
   const runScript = async (script: string) => {
@@ -210,7 +214,12 @@ export function useGitHubPull() {
       });
     }
 
-    return workbenchStore.firstArtifact ?? workbenchStore.artifacts.get()[deploymentId];
+    /*
+     * Use the pull artifact's own runner: attaching install/start actions to
+     * the first (import) artifact would leave its setup state stuck at
+     * "Project Setup Failed" after a failed first install attempt.
+     */
+    return workbenchStore.artifacts.get()[deploymentId];
   };
 
   /** Variant A + C: replace the workspace with a fresh clone, in the current chat. */
