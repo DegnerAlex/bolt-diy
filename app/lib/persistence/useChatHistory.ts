@@ -283,6 +283,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             description.set(getChatHistoryTitle(storedMessages));
             chatId.set(storedMessages.id);
             chatMetadata.set(storedMessages.metadata);
+            // eslint-disable-next-line no-console
+            console.log('[loadHistory] metadata from db:', JSON.stringify(storedMessages.metadata), new Error().stack?.split('\n').slice(1, 3).join(' | '));
           } else {
             navigate('/', { replace: true });
           }

@@ -32,6 +32,14 @@ import { buildImportFiles } from '~/utils/git-import';
 
 export const upstreamChanged = atom(false);
 
+/**
+ * The branch a pull is currently switching to (null = idle). Lives at the
+ * module level ON PURPOSE: the wipe inside a pull kills the running preview
+ * server, the header buttons unmount/remount, and component state would be
+ * lost mid-switch — the button would re-enable with the old branch.
+ */
+export const pullInProgress = atom<string | null>(null);
+
 interface ParsedRepo {
   owner: string;
   repo: string;
@@ -253,6 +261,8 @@ export function useGitHubPull() {
     try {
       const container = await webcontainer;
 
+      pullInProgress.set(branchOverride || current.branch || '…');
+
       const branch = branchOverride || current.branch || (await fetchDefaultBranch(current, token));
 
       /*
@@ -338,6 +348,8 @@ export function useGitHubPull() {
       upstreamChanged.set(false);
 
       // The chat now tracks the pulled branch: deploys and further pulls target it
+      // eslint-disable-next-line no-console
+      console.log('[pull] metadata set to branch:', branch, new Error().stack?.split('\n').slice(1, 3).join(' | '));
       chatMetadata.set({ ...metadata, gitUrl: current.url, gitBranch: branch });
 
       /*
@@ -402,13 +414,13 @@ export function useGitHubPull() {
       toast.success(`Workspace updated from ${current.owner}/${current.repo} (${branch})`);
 
       return true;
-
-      return true;
     } catch (error) {
       console.error('GitHub pull error:', error);
       toast.error(error instanceof Error ? error.message : 'Failed to pull from GitHub');
 
       return false;
+    } finally {
+      pullInProgress.set(null);
     }
   };
 

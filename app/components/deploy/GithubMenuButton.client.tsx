@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 
 import { Dialog, DialogButton, DialogDescription, DialogRoot, DialogTitle } from '~/components/ui/Dialog';
-import { useGitHubPull, upstreamChanged } from '~/components/deploy/GitHubPull.client';
+import { useGitHubPull, pullInProgress, upstreamChanged } from '~/components/deploy/GitHubPull.client';
 import { githubDeploymentService } from '~/components/deploy/services/githubDeploymentService';
 import { chatMetadata } from '~/lib/persistence/useChatHistory';
 import { resolveGithubToken } from '~/lib/stores/github';
@@ -37,12 +37,18 @@ export const GithubMenuButton = () => {
 
   const { handleGitHubPull, checkUpstreamChanges } = useGitHubPull();
   const upstreamHasChanges = useStore(upstreamChanged);
+
+  /*
+   * Module-level state: a pull kills the running preview (its files are
+   * wiped), the header buttons unmount/remount, and component state would
+   * drop the spinner mid-switch.
+   */
+  const switchingTo = useStore(pullInProgress);
   const [menuOpen, setMenuOpen] = useState(false);
   const [branches, setBranches] = useState<BranchInfo[]>([]);
   const [loadingBranches, setLoadingBranches] = useState(false);
-  const [switchingTo, setSwitchingTo] = useState<string | null>(null);
-  const [pendingBranch, setPendingBranch] = useState<string | null>(null);
   const [showBranchConfirm, setShowBranchConfirm] = useState(false);
+  const [pendingBranch, setPendingBranch] = useState<string | null>(null);
   const [showNewBranchDialog, setShowNewBranchDialog] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
   const [creating, setCreating] = useState(false);
@@ -137,15 +143,13 @@ export const GithubMenuButton = () => {
       return;
     }
 
-    setSwitchingTo(pendingBranch);
     setShowBranchConfirm(false);
 
-    try {
-      await handleGitHubPull(pendingBranch);
-    } finally {
-      setSwitchingTo(null);
-      setPendingBranch(null);
-    }
+    // handleGitHubPull owns the busy state (pullInProgress) — set at start,
+    // cleared when the whole wipe/clone/install/start chain finishes.
+    await handleGitHubPull(pendingBranch);
+
+    setPendingBranch(null);
   };
 
   const handleCreateBranch = async () => {
