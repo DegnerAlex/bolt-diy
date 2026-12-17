@@ -26,6 +26,13 @@ export interface StartAction extends BaseAction {
 
 export interface BuildAction extends BaseAction {
   type: 'build';
+
+  /**
+   * Suppresses the deploy-alert chain (Building/Build Completed with the
+   * Build/Deploy buttons): infrastructural commands like the pull's
+   * `npm install` are not builds the user should be asked to deploy.
+   */
+  silent?: boolean;
 }
 
 export interface SupabaseAction extends BaseAction {

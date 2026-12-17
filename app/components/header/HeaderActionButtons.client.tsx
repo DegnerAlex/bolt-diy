@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { useState } from 'react';
 import { DeployButton } from '~/components/deploy/DeployButton';
+import { GithubMenuButton } from '~/components/deploy/GithubMenuButton.client';
 import { ReportBugPanel } from '~/components/header/ReportBugPanel';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -18,6 +19,9 @@ export function HeaderActionButtons({ chatStarted: _chatStarted }: HeaderActionB
 
   return (
     <div className="flex items-center gap-1">
+      {/* GitHub menu (branches / new branch / open on GitHub) — left of Deploy */}
+      {shouldShowButtons && <GithubMenuButton />}
+
       {/* Deploy Button */}
       {shouldShowButtons && <DeployButton />}
 

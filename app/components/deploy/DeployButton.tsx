@@ -1,17 +1,14 @@
 import { useStore } from '@nanostores/react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useEffect, useMemo, useState } from 'react';
-import { toast } from 'react-toastify';
 import { NetlifyDeploymentLink } from '~/components/chat/NetlifyDeploymentLink.client';
 import { VercelDeploymentLink } from '~/components/chat/VercelDeploymentLink.client';
 import { useGitHubDeploy } from '~/components/deploy/GitHubDeploy.client';
 import { GitHubDeploymentDialog } from '~/components/deploy/GitHubDeploymentDialog';
-import { useGitHubPull, upstreamChanged } from '~/components/deploy/GitHubPull.client';
 import { useGitLabDeploy } from '~/components/deploy/GitLabDeploy.client';
 import { GitLabDeploymentDialog } from '~/components/deploy/GitLabDeploymentDialog';
 import { useNetlifyDeploy } from '~/components/deploy/NetlifyDeploy.client';
 import { useVercelDeploy } from '~/components/deploy/VercelDeploy.client';
-import { Dialog, DialogDescription, DialogRoot, DialogTitle, DialogButton } from '~/components/ui/Dialog';
 import { chatMetadata } from '~/lib/persistence/useChatHistory';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { useMCPStore } from '~/lib/stores/mcp';
@@ -94,35 +91,6 @@ export const DeployButton = ({
 
     return undefined;
   }, [metadata?.gitUrl]);
-
-  // Pull-from-GitHub (GitHub connector + a chat linked to a repository)
-  const { handleGitHubPull, checkUpstreamChanges } = useGitHubPull();
-  const upstreamHasChanges = useStore(upstreamChanged);
-  const [showPullConfirm, setShowPullConfirm] = useState(false);
-  const [isPulling, setIsPulling] = useState(false);
-
-  const pullableRepo = defaultGithubRepo ? metadata?.gitUrl : undefined;
-  const pullBranch = metadata?.gitBranch || 'default branch';
-
-  useEffect(() => {
-    if (connectorEnabled.github && pullableRepo) {
-      void checkUpstreamChanges();
-    }
-  }, [checkUpstreamChanges, connectorEnabled.github, pullableRepo]);
-
-  const handlePullConfirm = async () => {
-    setIsPulling(true);
-
-    try {
-      const success = await handleGitHubPull();
-
-      if (success) {
-        setShowPullConfirm(false);
-      }
-    } finally {
-      setIsPulling(false);
-    }
-  };
 
   const handleVercelDeployClick = async () => {
     setIsDeploying(true);
@@ -321,37 +289,6 @@ export const DeployButton = ({
                 </span>
               </DropdownMenu.Item>
             )}
-
-            {connectorEnabled.github && pullableRepo && (
-              <DropdownMenu.Item
-                className={classNames(
-                  'cursor-pointer flex items-center w-full px-4 py-2 text-sm text-bolt-elements-textPrimary hover:bg-bolt-elements-item-backgroundActive gap-2 rounded-md group relative',
-                )}
-                onSelect={(event) => {
-                  // Radix closes the menu on select; keep the confirm dialog open
-                  event.preventDefault();
-                  setShowPullConfirm(true);
-                }}
-              >
-                <span className="relative flex w-5 items-center justify-center">
-                  <img
-                    className="w-5 h-5"
-                    height="24"
-                    width="24"
-                    crossOrigin="anonymous"
-                    src="https://cdn.simpleicons.org/github"
-                    alt="github"
-                  />
-                  {upstreamHasChanges && (
-                    <span
-                      className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-red-500"
-                      title="The repository has new commits"
-                    />
-                  )}
-                </span>
-                <span className="mx-auto">Pull from GitHub</span>
-              </DropdownMenu.Item>
-            )}
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       </div>
@@ -376,33 +313,6 @@ export const DeployButton = ({
           files={gitlabDeploymentFiles}
         />
       )}
-
-      {/* Pull confirmation dialog */}
-      <DialogRoot
-        open={showPullConfirm}
-        onOpenChange={(open) => {
-          if (!open && !isPulling) {
-            setShowPullConfirm(false);
-          }
-        }}
-      >
-        <Dialog className="max-w-[min(520px,calc(100vw-2rem))] p-6">
-          <DialogTitle>Pull from GitHub</DialogTitle>
-          <DialogDescription>
-            This replaces all current workspace files with the repository content from{' '}
-            <span className="font-medium">{pullableRepo?.split('/').slice(-1)[0]}</span> ({pullBranch}). Dependencies
-            are reinstalled automatically; changes you never pushed will be lost.
-          </DialogDescription>
-          <div className="mt-5 flex justify-end gap-2">
-            <DialogButton type="secondary" onClick={() => setShowPullConfirm(false)} disabled={isPulling}>
-              Cancel
-            </DialogButton>
-            <DialogButton type="primary" onClick={() => void handlePullConfirm()} disabled={isPulling}>
-              {isPulling ? 'Pulling…' : 'Replace workspace'}
-            </DialogButton>
-          </div>
-        </Dialog>
-      </DialogRoot>
     </>
   );
 };

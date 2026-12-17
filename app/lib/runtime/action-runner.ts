@@ -451,15 +451,17 @@ export class ActionRunner {
     }
 
     // Trigger build started alert
-    this.onDeployAlert?.({
-      type: 'info',
-      title: 'Building Application',
-      description: 'Building your application...',
-      stage: 'building',
-      buildStatus: 'running',
-      deployStatus: 'pending',
-      source: 'netlify',
-    });
+    if (!action.silent) {
+      this.onDeployAlert?.({
+        type: 'info',
+        title: 'Building Application',
+        description: 'Building your application...',
+        stage: 'building',
+        buildStatus: 'running',
+        deployStatus: 'pending',
+        source: 'netlify',
+      });
+    }
 
     const webcontainer = await this.#webcontainer;
 
@@ -500,30 +502,34 @@ export class ActionRunner {
       this.buildOutput = buildResult;
 
       // Trigger build failed alert
-      this.onDeployAlert?.({
-        type: 'error',
-        title: 'Build Failed',
-        description: 'Your application build failed',
-        content: output || 'No build output available',
-        stage: 'building',
-        buildStatus: 'failed',
-        deployStatus: 'pending',
-        source: 'netlify',
-      });
+      if (!action.silent) {
+        this.onDeployAlert?.({
+          type: 'error',
+          title: 'Build Failed',
+          description: 'Your application build failed',
+          content: output || 'No build output available',
+          stage: 'building',
+          buildStatus: 'failed',
+          deployStatus: 'pending',
+          source: 'netlify',
+        });
+      }
 
       throw new ActionCommandError('Build Failed', output || 'No Output Available');
     }
 
     // Trigger build success alert
-    this.onDeployAlert?.({
-      type: 'success',
-      title: 'Build Completed',
-      description: 'Your application was built successfully',
-      stage: 'deploying',
-      buildStatus: 'complete',
-      deployStatus: 'running',
-      source: 'netlify',
-    });
+    if (!action.silent) {
+      this.onDeployAlert?.({
+        type: 'success',
+        title: 'Build Completed',
+        description: 'Your application was built successfully',
+        stage: 'deploying',
+        buildStatus: 'complete',
+        deployStatus: 'running',
+        source: 'netlify',
+      });
+    }
 
     // Check for common build directories
     const commonBuildDirs = ['dist', 'build', 'out', 'output', '.next', 'public'];

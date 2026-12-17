@@ -170,6 +170,11 @@ export function useGitHubPull() {
       action: {
         type: 'build' as const,
         content: script,
+
+        // `npm install` is infrastructure, not an application build: without
+        // this flag the runner fires the deploy-alert chain and the user is
+        // offered Build/Deploy buttons for an install.
+        silent: true,
       },
     };
 
@@ -222,8 +227,13 @@ export function useGitHubPull() {
     return workbenchStore.artifacts.get()[deploymentId];
   };
 
-  /** Variant A + C: replace the workspace with a fresh clone, in the current chat. */
-  const handleGitHubPull = async () => {
+  /**
+   * Variant A + C: replace the workspace with a fresh clone, in the current
+   * chat. `branchOverride` switches the chat to another branch: the wipe +
+   * clone target it and the chat metadata is updated, so subsequent
+   * deploys/pulls target the same branch.
+   */
+  const handleGitHubPull = async (branchOverride?: string) => {
     const current = parseCurrentRepo();
 
     if (!current) {
@@ -242,6 +252,8 @@ export function useGitHubPull() {
 
     try {
       const container = await webcontainer;
+
+      const branch = branchOverride || current.branch || (await fetchDefaultBranch(current, token));
 
       /*
        * The clone reuses the same workdir, which must be cleared of tracked
@@ -266,9 +278,7 @@ export function useGitHubPull() {
         await container.fs.rm(entry, { recursive: true, force: true });
       }
 
-      const { workdir, data } = await gitClone(current.url, { token, branch: current.branch });
-
-      const branch = current.branch || (await fetchDefaultBranch(current, token));
+      const { workdir, data } = await gitClone(current.url, { token, branch });
 
       /*
        * Rebuild the workbench file map exactly like the repository import:
@@ -326,6 +336,9 @@ export function useGitHubPull() {
       }
 
       upstreamChanged.set(false);
+
+      // The chat now tracks the pulled branch: deploys and further pulls target it
+      chatMetadata.set({ ...metadata, gitUrl: current.url, gitBranch: branch });
 
       /*
        * Surface the pull in the chat the same way a fresh repository import

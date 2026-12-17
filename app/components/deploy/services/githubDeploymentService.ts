@@ -129,11 +129,40 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
     }
   }
 
+  /**
+   * Creates a branch pointing at the repo's current default-branch HEAD
+   * (or at `fromSha` when given).
+   */
+  async createBranch(repoFullName: string, branch: string, token: string, fromSha?: string): Promise<void> {
+    const octokit = new Octokit({ auth: token });
+    const [owner, repoName] = repoFullName.split('/');
+
+    if (!owner || !repoName) {
+      throw new Error(`Invalid repository: ${repoFullName}`);
+    }
+
+    let baseSha = fromSha;
+
+    if (!baseSha) {
+      const { data: repoData } = await octokit.repos.get({ owner, repo: repoName });
+      const { data: refData } = await octokit.git.getRef({
+        owner,
+        repo: repoName,
+        ref: `heads/${repoData.default_branch || 'main'}`,
+      });
+
+      baseSha = refData.object.sha;
+    }
+
+    await octokit.git.createRef({ owner, repo: repoName, ref: `refs/heads/${branch}`, sha: baseSha });
+  }
+
   async pushFiles(
     repoUrl: string,
     files: Record<string, string>,
     token: string,
     onProgress?: (current: number, total: number) => void,
+    branch?: string,
   ): Promise<Array<{ path: string; size: number }>> {
     const connection = this.getConnection();
 
@@ -159,6 +188,7 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
     });
 
     const defaultBranch = repoData.default_branch || 'main';
+    const targetBranch = branch || defaultBranch;
 
     // Get the latest commit SHA (and its tree) for the branch
     let latestCommitSha: string;
@@ -168,7 +198,7 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
       const { data: refData } = await octokit.git.getRef({
         owner,
         repo: repoName,
-        ref: `heads/${defaultBranch}`,
+        ref: `heads/${targetBranch}`,
       });
 
       latestCommitSha = refData.object.sha;
@@ -214,7 +244,7 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
         await octokit.git.createRef({
           owner,
           repo: repoName,
-          ref: `refs/heads/${defaultBranch}`,
+          ref: `refs/heads/${targetBranch}`,
           sha: commitData.sha,
         });
 
@@ -283,7 +313,7 @@ export class GitHubDeploymentService implements DeploymentService<GitHubReposito
     await octokit.git.updateRef({
       owner,
       repo: repoName,
-      ref: `heads/${defaultBranch}`,
+      ref: `heads/${targetBranch}`,
       sha: newCommit.sha,
     });
 
