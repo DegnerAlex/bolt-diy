@@ -216,12 +216,14 @@ export function useGitHubPull() {
        * content. WebContainer fs paths are relative to the workdir — '/' is
        * the workspace root here.
        *
-       * `node_modules` is preserved: a running dev server loses its modules
-       * the moment they are deleted, and reinstalling from scratch after
-       * every pull would be unacceptable. Local `.env*` files survive too —
-       * they are deployment configuration the repository does not track.
+       * node_modules is deleted with everything else: isomorphic-git's clone
+       * analyzes EVERY file in the workdir before checkout, and a preserved
+       * node_modules (thousands of files) makes that phase take forever. The
+       * dependencies are reinstalled automatically right after the clone.
+       * Local `.env*` files survive — they are deployment configuration the
+       * repository does not track.
        */
-      const preserve = new Set(['node_modules', '.env', '.env.local']);
+      const preserve = new Set(['.env', '.env.local']);
       const entries = await container.fs.readdir('/');
 
       for (const entry of entries) {
@@ -294,19 +296,23 @@ export function useGitHubPull() {
       upstreamChanged.set(false);
 
       /*
-       * The subsequent script: refresh the dependencies exactly like the
-       * project setup does. With a preserved node_modules and an unchanged
-       * lockfile this is a quick no-op.
+       * The subsequent script: reinstall the dependencies (node_modules was
+       * wiped with the workspace) and the dev server needs a manual restart
+       * after that.
        */
       if (data['package.json']) {
+        toast.info('Reinstalling dependencies (npm install)…', { autoClose: 5000 });
+
         const buildOutput = await runScript('npm install');
 
         if (buildOutput && buildOutput.exitCode !== 0) {
-          toast.warning('Pulled, but `npm install` failed — see the output in the workbench.');
+          toast.warning('Pulled, but `npm install` failed — see the output in the workbench.', {
+            autoClose: 10000,
+          });
         }
       }
 
-      toast.success(`Workspace updated from ${current.owner}/${current.repo} (${branch})`);
+      toast.success(`Workspace updated from ${current.owner}/${current.repo} (${branch}). Restart the dev server if it was running.`);
 
       return true;
     } catch (error) {

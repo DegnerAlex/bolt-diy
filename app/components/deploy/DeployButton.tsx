@@ -390,8 +390,8 @@ export const DeployButton = ({
           <DialogTitle>Pull from GitHub</DialogTitle>
           <DialogDescription>
             This replaces all current workspace files with the repository content from{' '}
-            <span className="font-medium">{pullableRepo?.split('/').slice(-1)[0]}</span> ({pullBranch}). The chat stays,
-            dependencies are reinstalled automatically; changes you never pushed will be lost.
+            <span className="font-medium">{pullableRepo?.split('/').slice(-1)[0]}</span> ({pullBranch}). Dependencies
+            are reinstalled automatically; changes you never pushed will be lost.
           </DialogDescription>
           <div className="mt-5 flex justify-end gap-2">
             <DialogButton type="secondary" onClick={() => setShowPullConfirm(false)} disabled={isPulling}>
