@@ -159,7 +159,46 @@ export function useGitHubPull() {
 
   /** Runs a shell command through the same artifact machinery the deploy build uses. */
   const runScript = async (script: string) => {
-    const deploymentId = `pull-github-project`;
+    const actionData: ActionCallbackData = {
+      messageId: 'github pull',
+      artifactId: 'pull-github-project',
+      actionId: 'pull-' + Date.now(),
+      action: {
+        type: 'build' as const,
+        content: script,
+      },
+    };
+
+    const artifact = ensurePullArtifact();
+    artifact.runner.addAction(actionData);
+    await artifact.runner.runAction(actionData);
+
+    return artifact.runner.buildOutput;
+  };
+
+  /**
+   * Starts the dev server as a non-blocking `start` action — the same way
+   * the model starts it after the project setup.
+   */
+  const startDevServer = async (command: string) => {
+    const artifact = ensurePullArtifact();
+
+    const actionData: ActionCallbackData = {
+      messageId: 'github pull',
+      artifactId: 'pull-github-project',
+      actionId: 'pull-start-' + Date.now(),
+      action: {
+        type: 'start' as const,
+        content: command,
+      },
+    };
+
+    artifact.runner.addAction(actionData);
+    await artifact.runner.runAction(actionData);
+  };
+
+  const ensurePullArtifact = () => {
+    const deploymentId = 'pull-github-project';
     const existing = workbenchStore.artifacts.get()[deploymentId];
 
     if (!existing) {
@@ -171,23 +210,7 @@ export function useGitHubPull() {
       });
     }
 
-    const artifact = workbenchStore.firstArtifact ?? workbenchStore.artifacts.get()[deploymentId];
-
-    const actionId = 'pull-' + Date.now();
-    const actionData: ActionCallbackData = {
-      messageId: 'github pull',
-      artifactId: artifact.id,
-      actionId,
-      action: {
-        type: 'build' as const,
-        content: script,
-      },
-    };
-
-    artifact.runner.addAction(actionData);
-    await artifact.runner.runAction(actionData);
-
-    return artifact.runner.buildOutput;
+    return workbenchStore.firstArtifact ?? workbenchStore.artifacts.get()[deploymentId];
   };
 
   /** Variant A + C: replace the workspace with a fresh clone, in the current chat. */
@@ -296,23 +319,67 @@ export function useGitHubPull() {
       upstreamChanged.set(false);
 
       /*
-       * The subsequent script: reinstall the dependencies (node_modules was
-       * wiped with the workspace) and the dev server needs a manual restart
-       * after that.
+       * Surface the pull in the chat the same way a fresh repository import
+       * looks: the chat receives the artifact message with the pulled files
+       * and the detected setup commands.
        */
-      if (data['package.json']) {
+      window.dispatchEvent(
+        new CustomEvent('bolt:pull-complete', {
+          detail: { repoUrl: current.url, branch, workdir, files: importedFiles },
+        }),
+      );
+
+      /*
+       * The subsequent scripts, mirroring the repository import flow:
+       * reinstall the dependencies (node_modules was wiped with the
+       * workspace) and start the dev server again.
+       */
+      const packageJsonEntry = importedFiles.find((file) => file.path === 'package.json');
+      let devScript: string | undefined;
+
+      if (packageJsonEntry) {
         toast.info('Reinstalling dependencies (npm install)…', { autoClose: 5000 });
 
-        const buildOutput = await runScript('npm install');
+        let buildOutput = await runScript('npm install --no-audit --no-fund');
 
         if (buildOutput && buildOutput.exitCode !== 0) {
-          toast.warning('Pulled, but `npm install` failed — see the output in the workbench.', {
-            autoClose: 10000,
+          /*
+           * Strict npm peer-dependency resolution (ERESOLVE) fails on many
+           * real-world projects — pnpm/yarn origins, legacy graphs. Retry
+           * once the way npm itself documents for this case.
+           */
+          toast.info('Retrying npm install with --legacy-peer-deps…', { autoClose: 5000 });
+
+          buildOutput = await runScript('npm install --no-audit --no-fund --legacy-peer-deps');
+        }
+
+        if (buildOutput && buildOutput.exitCode !== 0) {
+          const outputTail = buildOutput.output ? `: ${buildOutput.output.slice(-500)}` : ' (no output)';
+
+          toast.warning(`Pulled, but \`npm install\` failed${outputTail}`, {
+            autoClose: 15000,
           });
+        } else {
+          try {
+            const scripts = (JSON.parse(packageJsonEntry.content) as { scripts?: Record<string, string> }).scripts ?? {};
+
+            // The KEY is the script name for `npm run <name>`: "dev" first,
+            // "start" as the fallback (the VALUE, e.g. "vite", is what the
+            // script runs — not what npm should be invoked with).
+            devScript = scripts.dev !== undefined ? 'dev' : scripts.start !== undefined ? 'start' : undefined;
+          } catch {
+            // unparsable package.json — nothing to start
+          }
         }
       }
 
-      toast.success(`Workspace updated from ${current.owner}/${current.repo} (${branch}). Restart the dev server if it was running.`);
+      if (devScript) {
+        await startDevServer(`npm run ${devScript}`);
+      }
+
+      toast.success(`Workspace updated from ${current.owner}/${current.repo} (${branch})`);
+
+      return true;
 
       return true;
     } catch (error) {

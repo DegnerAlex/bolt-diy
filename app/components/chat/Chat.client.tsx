@@ -43,7 +43,7 @@ import { debounce } from '~/utils/debounce';
 import { cubicEasingFn } from '~/utils/easings';
 import { filesToArtifacts } from '~/utils/fileUtils';
 import { createScopedLogger, renderLogger } from '~/utils/logger';
-import { createCommandsMessage, detectProjectCommands, type ProjectCommands } from '~/utils/projectCommands';
+import { createCommandsMessage, detectProjectCommands, escapeBoltTags, type ProjectCommands } from '~/utils/projectCommands';
 import { createSampler } from '~/utils/sampler';
 import { getTemplates, selectStarterTemplate } from '~/utils/selectStarterTemplate';
 
@@ -999,6 +999,58 @@ export const ChatImpl = memo(
 
       return () => window.removeEventListener(API_KEYS_UPDATED_EVENT, handleApiKeysUpdated);
     }, []);
+
+    /*
+     * A completed `Pull from GitHub` lands in the chat like a fresh import:
+     * the artifact message with the pulled files plus the detected setup
+     * commands (npm install / dev server).
+     */
+    useEffect(() => {
+      const handlePullComplete = async (event: Event) => {
+        const { repoUrl, workdir, files } = (event as CustomEvent<{
+          repoUrl: string;
+          branch?: string;
+          workdir: string;
+          files: Array<{ path: string; content: string; binary: boolean }>;
+        }>).detail;
+
+        if (!files?.length) {
+          return;
+        }
+
+        const fileContents = files.map((file) => ({
+          path: file.path,
+          content: file.content,
+          binary: file.binary,
+        }));
+
+        const filesMessage = createMessage({
+          role: 'assistant',
+          text: `Pulled the repo ${repoUrl} into ${workdir}
+<boltArtifact id="pulled-files" title="GitHub Pull" type="bundled">
+${fileContents
+  .map(
+    (file) =>
+      `<boltAction type="file" filePath="${file.path}"${file.binary ? ' binary="base64"' : ''}>
+${file.binary ? file.content : escapeBoltTags(file.content)}
+</boltAction>`,
+  )
+  .join('\n')}
+</boltArtifact>`,
+        }) as unknown as UIMessage;
+
+        const commands = await detectProjectCommands(
+          fileContents.filter((file) => !file.binary).map(({ path: filePath, content }) => ({ path: filePath, content })),
+        );
+        const setupMessage = createCommandsMessage(commands);
+
+        setMessages((current) => [...current, filesMessage, ...(setupMessage ? [setupMessage] : [])]);
+      };
+
+      window.addEventListener('bolt:pull-complete', handlePullComplete);
+
+      return () => window.removeEventListener('bolt:pull-complete', handlePullComplete);
+    }, [setMessages]);
 
     const handleModelChange = (newModel: string) => {
       setModel(newModel);

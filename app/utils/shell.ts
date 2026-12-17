@@ -144,6 +144,7 @@ export class BoltShell {
   #webcontainer: WebContainer | undefined;
   #terminal: ITerminal | undefined;
   #process: WebContainerProcess | undefined;
+  #onDataDisposable: { dispose: () => void } | undefined;
   executionState = atom<
     { sessionId: string; active: boolean; executionPrms?: Promise<any>; abort?: () => void } | undefined
   >();
@@ -163,6 +164,27 @@ export class BoltShell {
   }
 
   async init(webcontainer: WebContainer, terminal: ITerminal) {
+    /*
+     * Re-init after a workbench remount (HMR): kill the previous jsh and
+     * detach its input listener first. Without this, every remount stacks
+     * another jsh process onto the same xterm and each keystroke echoes
+     * once per stale process.
+     */
+    if (this.#onDataDisposable) {
+      this.#onDataDisposable.dispose();
+      this.#onDataDisposable = undefined;
+    }
+
+    if (this.#process) {
+      try {
+        this.#process.kill();
+      } catch {
+        // the old shell may already be dead
+      }
+
+      this.#process = undefined;
+    }
+
     this.#webcontainer = webcontainer;
     this.#terminal = terminal;
 
@@ -216,7 +238,7 @@ export class BoltShell {
       }),
     );
 
-    terminal.onData((data) => {
+    this.#onDataDisposable = terminal.onData((data) => {
       if (isInteractive) {
         input.write(data);
       }

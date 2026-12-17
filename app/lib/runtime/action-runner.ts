@@ -466,7 +466,12 @@ export class ActionRunner {
     // Create a new terminal specifically for the build
     markWorkspaceUsed(webcontainer);
 
-    const buildProcess = await webcontainer.spawn('npm', ['run', 'build']);
+    /*
+     * Run the command the action carries (the deploy flows pass
+     * 'npm run build'; the pull flow reuses this for 'npm install').
+     */
+    const [buildCommand, ...buildArgs] = action.content.trim().split(/\s+/);
+    const buildProcess = await webcontainer.spawn(buildCommand || 'npm', buildArgs.length ? buildArgs : ['run', 'build']);
 
     let output = '';
 
