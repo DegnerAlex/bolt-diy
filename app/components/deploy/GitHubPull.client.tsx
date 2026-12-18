@@ -259,36 +259,46 @@ export function useGitHubPull() {
     }
 
     try {
-      const container = await webcontainer;
-
-      pullInProgress.set(branchOverride || current.branch || '…');
-
       const branch = branchOverride || current.branch || (await fetchDefaultBranch(current, token));
 
+      pullInProgress.set(branch);
+
+      const container = await webcontainer;
+
       /*
-       * The clone reuses the same workdir, which must be cleared of tracked
-       * content. WebContainer fs paths are relative to the workdir — '/' is
-       * the workspace root here.
-       *
-       * node_modules is deleted with everything else: isomorphic-git's clone
-       * analyzes EVERY file in the workdir before checkout, and a preserved
-       * node_modules (thousands of files) makes that phase take forever. The
-       * dependencies are reinstalled automatically right after the clone.
-       * Local `.env*` files survive — they are deployment configuration the
-       * repository does not track.
+       * Local `.env*` files are deployment configuration the repository
+       * does not track — read them BEFORE the reset (the reset wipes the
+       * whole workdir) and restore them after the clone.
        */
-      const preserve = new Set(['.env', '.env.local']);
-      const entries = await container.fs.readdir('/');
+      const preservedEnv: Record<string, string> = {};
 
-      for (const entry of entries) {
-        if (preserve.has(entry)) {
-          continue;
+      for (const name of ['.env', '.env.local']) {
+        try {
+          const content = await container.fs.readFile(name, 'utf-8');
+
+          if (content) {
+            preservedEnv[name] = content;
+          }
+        } catch {
+          // no such local env file
         }
-
-        await container.fs.rm(entry, { recursive: true, force: true });
       }
 
+      /*
+       * Stop the old branch cleanly: the running dev server would keep a
+       * stale module graph, hold the port and crash on the wiped files
+       * (vite import-analysis errors). `resetWorkbench` is the same proven
+       * machinery a chat switch uses: it aborts the running actions, stops
+       * the bolt shell command and empties the container.
+       */
+      await workbenchStore.resetWorkbench();
+
       const { workdir, data } = await gitClone(current.url, { token, branch });
+
+      // The local deployment configuration wins over a tracked .env
+      for (const [name, content] of Object.entries(preservedEnv)) {
+        await container.fs.writeFile(name, content).catch(() => {});
+      }
 
       /*
        * Rebuild the workbench file map exactly like the repository import:
@@ -374,17 +384,30 @@ export function useGitHubPull() {
       if (packageJsonEntry) {
         toast.info('Reinstalling dependencies (npm install)…', { autoClose: 5000 });
 
-        let buildOutput = await runScript('npm install --no-audit --no-fund');
+        /*
+         * Heavy dependency trees occasionally fail inside the WebContainer
+         * with transient fs errors (npm error EIO mid-install). Each retry
+         * reuses the warm npm cache, so attempts get progressively faster;
+         * the legacy-peer-deps pass covers ERESOLVE conflicts (pnpm/yarn
+         * project origins).
+         */
+        const installAttempts = [
+          'npm install --no-audit --no-fund',
+          'npm install --no-audit --no-fund --legacy-peer-deps',
+          'npm install --no-audit --no-fund --legacy-peer-deps',
+        ];
 
-        if (buildOutput && buildOutput.exitCode !== 0) {
-          /*
-           * Strict npm peer-dependency resolution (ERESOLVE) fails on many
-           * real-world projects — pnpm/yarn origins, legacy graphs. Retry
-           * once the way npm itself documents for this case.
-           */
-          toast.info('Retrying npm install with --legacy-peer-deps…', { autoClose: 5000 });
+        let buildOutput: { exitCode: number; output: string } | undefined;
 
-          buildOutput = await runScript('npm install --no-audit --no-fund --legacy-peer-deps');
+        for (const command of installAttempts) {
+          buildOutput = await runScript(command);
+
+          if (buildOutput?.exitCode === 0) {
+            break;
+          }
+
+          // Let the container fs settle before the next attempt
+          await new Promise((resolve) => setTimeout(resolve, 3000));
         }
 
         if (buildOutput && buildOutput.exitCode !== 0) {
