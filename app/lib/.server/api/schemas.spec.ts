@@ -10,6 +10,7 @@ import {
   isLegacyMessage,
   llmCallRequestSchema,
   parseBody,
+  TRUNCATION_NOTICE,
 } from './schemas';
 
 function userMessage(text = 'build me an app'): UIMessage {
@@ -239,7 +240,7 @@ describe('chatRequestSchema', () => {
       );
     });
 
-    it('bounds oversized text parts', () => {
+    it('truncates an oversized text part instead of rejecting the chat', () => {
       const result = chatRequestSchema.safeParse({
         messages: [
           {
@@ -250,7 +251,12 @@ describe('chatRequestSchema', () => {
         ],
       });
 
-      expect(result.success).toBe(false);
+      expect(result.success).toBe(true);
+
+      const text = result.data?.messages[0].parts?.[0].text;
+
+      expect(text?.length).toBe(REQUEST_LIMITS.MAX_TEXT_PART_CHARS + TRUNCATION_NOTICE.length);
+      expect(text?.endsWith(TRUNCATION_NOTICE)).toBe(true);
     });
 
     it('bounds the message count', () => {

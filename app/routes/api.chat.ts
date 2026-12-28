@@ -11,6 +11,7 @@ import {
   chatRequestSchema,
   parseBody,
 } from '~/lib/.server/api/schemas';
+import { ValidationError } from '~/lib/.server/api/errors';
 import { createAgentLoopTools } from '~/lib/.server/llm/agent-loop';
 import { createAgentStreamRecovery } from '~/lib/.server/llm/agent-stream';
 import { MAX_RESPONSE_SEGMENTS, MAX_TOKENS, type FileMap } from '~/lib/.server/llm/constants';
@@ -56,6 +57,10 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   try {
     body = parseBody(chatRequestSchema, rawBody, 'chat');
   } catch (error) {
+    if (error instanceof ValidationError) {
+      logger.error(`Chat request rejected: ${JSON.stringify(error.issues)}`);
+    }
+
     return toApiErrorResponse(error);
   }
 

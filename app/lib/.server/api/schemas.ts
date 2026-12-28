@@ -51,11 +51,25 @@ export const REQUEST_LIMITS = {
  * union here would reject valid conversations the moment it does that. The
  * fields that actually matter for cost and safety — the text length and the
  * attachment count — are bounded by the refinements below.
+ *
+ * Oversized text parts are truncated rather than rejected: a persisted
+ * conversation that carries one would otherwise become unopenable, killing the
+ * whole chat with an opaque 400 no matter which provider is selected.
  */
+export const TRUNCATION_NOTICE = '\n\n[Truncated: the message exceeded the length limit]';
+
+function boundText(text: string | undefined): string | undefined {
+  if (text === undefined || text.length <= REQUEST_LIMITS.MAX_TEXT_PART_CHARS) {
+    return text;
+  }
+
+  return text.slice(0, REQUEST_LIMITS.MAX_TEXT_PART_CHARS) + TRUNCATION_NOTICE;
+}
+
 const uiMessagePartSchema = z
   .looseObject({
     type: z.string().max(128),
-    text: z.string().max(REQUEST_LIMITS.MAX_TEXT_PART_CHARS).optional(),
+    text: z.string().optional().transform(boundText),
     url: z.string().optional(),
     mediaType: z.string().max(255).optional(),
     filename: z.string().max(REQUEST_LIMITS.MAX_PATH_CHARS).optional(),
@@ -82,7 +96,7 @@ const uiMessageSchema = z
     id: z.string().max(REQUEST_LIMITS.MAX_ID_CHARS).optional(),
     role: z.enum(['system', 'user', 'assistant']),
     parts: z.array(uiMessagePartSchema).max(REQUEST_LIMITS.MAX_PARTS_PER_MESSAGE).optional(),
-    content: z.union([z.string(), z.array(z.unknown())]).optional(),
+    content: z.union([z.string().transform(boundText), z.array(z.unknown())]).optional(),
     experimental_attachments: z.array(z.unknown()).max(REQUEST_LIMITS.MAX_ATTACHMENTS_PER_MESSAGE).optional(),
   })
   .refine(
