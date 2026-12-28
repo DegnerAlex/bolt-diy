@@ -2,19 +2,16 @@ import { useStore } from '@nanostores/react';
 import { atom } from 'nanostores';
 import { useCallback } from 'react';
 import { toast } from 'react-toastify';
-// eslint-disable-next-line unicorn/prefer-node-protocol
-import { Buffer } from 'buffer';
 
 import { useGit } from '~/lib/hooks/useGit';
-import type { ActionCallbackData } from '~/lib/runtime/message-parser';
-import { openDatabase, setSnapshot } from '~/lib/persistence/db';
 import { getCachedSnapshot } from '~/lib/persistence/chatCache';
+import { openDatabase, setSnapshot } from '~/lib/persistence/db';
 import { chatId as chatIdAtom, chatMetadata } from '~/lib/persistence/useChatHistory';
+import type { ActionCallbackData } from '~/lib/runtime/message-parser';
 import { resolveGithubToken } from '~/lib/stores/github';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { webcontainer } from '~/lib/webcontainer';
-import { path } from '~/utils/path';
-import { buildImportFiles } from '~/utils/git-import';
+import { buildImportFiles, buildImportedFileMap } from '~/utils/git-import';
 
 /*
  * Pull-from-GitHub support for the Deploy menu.
@@ -51,7 +48,10 @@ function parseGithubRepo(url: string): ParsedRepo | undefined {
   }
 
   try {
-    const parts = new URL(url).pathname.replace(/\.git$/, '').split('/').filter(Boolean);
+    const parts = new URL(url).pathname
+      .replace(/\.git$/, '')
+      .split('/')
+      .filter(Boolean);
 
     if (parts.length >= 2) {
       return { owner: parts[0], repo: parts[1] };
@@ -179,9 +179,11 @@ export function useGitHubPull() {
         type: 'build' as const,
         content: script,
 
-        // `npm install` is infrastructure, not an application build: without
-        // this flag the runner fires the deploy-alert chain and the user is
-        // offered Build/Deploy buttons for an install.
+        /*
+         * `npm install` is infrastructure, not an application build: without
+         * this flag the runner fires the deploy-alert chain and the user is
+         * offered Build/Deploy buttons for an install.
+         */
         silent: true,
       },
     };
@@ -300,31 +302,15 @@ export function useGitHubPull() {
         await container.fs.writeFile(name, content).catch(() => {});
       }
 
+      const { files: importedFiles } = buildImportFiles(data, { importBinaries: true });
+
       /*
        * Rebuild the workbench file map exactly like the repository import:
        * `buildImportFiles` filters .git internals / node_modules / caches and
        * splits text files from base64 binaries. Feeding raw clone output
        * (including .git objects) into the store broke the file tree.
        */
-      const { files: importedFiles } = buildImportFiles(data, { importBinaries: true });
-
-      const filesMap: Record<string, { type: 'folder' } | { type: 'file'; content: string; isBinary: boolean }> = {};
-
-      for (const file of importedFiles) {
-        const fullPath = path.join(workdir, file.path);
-
-        const parts = fullPath.split('/');
-
-        for (let index = 2; index < parts.length - 1; index++) {
-          const folderPath = parts.slice(0, index + 1).join('/');
-
-          if (!filesMap[folderPath]) {
-            filesMap[folderPath] = { type: 'folder' };
-          }
-        }
-
-        filesMap[fullPath] = { type: 'file', content: file.content, isBinary: file.binary };
-      }
+      const filesMap = buildImportedFileMap(importedFiles, workdir);
 
       workbenchStore.files.set(filesMap);
 
@@ -358,7 +344,7 @@ export function useGitHubPull() {
       upstreamChanged.set(false);
 
       // The chat now tracks the pulled branch: deploys and further pulls target it
-      // eslint-disable-next-line no-console
+
       console.log('[pull] metadata set to branch:', branch, new Error().stack?.split('\n').slice(1, 3).join(' | '));
       chatMetadata.set({ ...metadata, gitUrl: current.url, gitBranch: branch });
 
@@ -379,6 +365,7 @@ export function useGitHubPull() {
        * workspace) and start the dev server again.
        */
       const packageJsonEntry = importedFiles.find((file) => file.path === 'package.json');
+
       let devScript: string | undefined;
 
       if (packageJsonEntry) {
@@ -418,11 +405,14 @@ export function useGitHubPull() {
           });
         } else {
           try {
-            const scripts = (JSON.parse(packageJsonEntry.content) as { scripts?: Record<string, string> }).scripts ?? {};
+            const scripts =
+              (JSON.parse(packageJsonEntry.content) as { scripts?: Record<string, string> }).scripts ?? {};
 
-            // The KEY is the script name for `npm run <name>`: "dev" first,
-            // "start" as the fallback (the VALUE, e.g. "vite", is what the
-            // script runs — not what npm should be invoked with).
+            /*
+             * The KEY is the script name for `npm run <name>`: "dev" first,
+             * "start" as the fallback (the VALUE, e.g. "vite", is what the
+             * script runs — not what npm should be invoked with).
+             */
             devScript = scripts.dev !== undefined ? 'dev' : scripts.start !== undefined ? 'start' : undefined;
           } catch {
             // unparsable package.json — nothing to start

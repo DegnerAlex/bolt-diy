@@ -1,7 +1,7 @@
+import { useStore } from '@nanostores/react';
 import type { UIMessage } from 'ai';
 import GitBranch from 'lucide-react/icons/git-branch';
 import X from 'lucide-react/icons/x';
-import { useStore } from '@nanostores/react';
 import { lazy, Suspense, useState } from 'react';
 import { toast } from 'react-toastify';
 
@@ -10,13 +10,14 @@ import { LoadingOverlay } from '~/components/ui/LoadingOverlay';
 import { useGit } from '~/lib/hooks/useGit';
 import type { IChatMetadata } from '~/lib/persistence/db';
 import { createMessage } from '~/lib/persistence/messageMigration';
-import { githubConnection, resolveGithubToken } from '~/lib/stores/github';
+import type { FileMap } from '~/lib/stores/files';
 import { gitImportSettings } from '~/lib/stores/gitImportSettings';
+import { resolveGithubToken } from '~/lib/stores/github';
 import { gitlabConnection } from '~/lib/stores/gitlabConnection';
 import { classNames } from '~/utils/classNames';
 import { generateId } from '~/utils/fileUtils';
-import { detectProjectCommands, createCommandsMessage, escapeBoltTags } from '~/utils/projectCommands';
-import { buildImportFiles } from '~/utils/git-import';
+import { buildImportFiles, buildImportedFileMap, createCloneSummaryText } from '~/utils/git-import';
+import { detectProjectCommands, createCommandsMessage } from '~/utils/projectCommands';
 
 const GitHubRepositorySelector = lazy(() =>
   import('~/components/@settings/tabs/github/components/GitHubRepositorySelector').then((module) => ({
@@ -29,15 +30,18 @@ const GitLabRepositorySelector = lazy(() =>
   })),
 );
 
-
 interface GitCloneButtonProps {
   className?: string;
-  importChat?: (description: string, messages: UIMessage[], metadata?: IChatMetadata) => Promise<void>;
+  importChat?: (
+    description: string,
+    messages: UIMessage[],
+    metadata?: IChatMetadata,
+    snapshotFiles?: FileMap,
+  ) => Promise<void>;
 }
 
 export default function GitCloneButton({ importChat, className }: GitCloneButtonProps) {
   const { ready, gitClone } = useGit();
-  const githubConnectionState = useStore(githubConnection);
   const gitlabConnectionState = useStore(gitlabConnection);
   const importSettings = useStore(gitImportSettings);
   const [loading, setLoading] = useState(false);
@@ -54,13 +58,14 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
     setSelectedProvider(null);
 
     try {
-      // Use the token of the matching connection (Settings > Connections), or
-      // the server-side env token (VITE_GITHUB_ACCESS_TOKEN), so private
-      // repositories clone without an interactive prompt.
+      /*
+       * Use the token of the matching connection (Settings > Connections), or
+       * the server-side env token (VITE_GITHUB_ACCESS_TOKEN), so private
+       * repositories clone without an interactive prompt.
+       */
       const isGitlab = /(^|\.)gitlab\./i.test(new URL(repoUrl).hostname);
-      const githubToken = isGitlab
-        ? gitlabConnectionState?.token || undefined
-        : (await resolveGithubToken());
+
+      const githubToken = isGitlab ? gitlabConnectionState?.token || undefined : await resolveGithubToken();
 
       const { workdir, data } = await gitClone(repoUrl, { token: githubToken, branch });
 
@@ -75,29 +80,22 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
         const commands = await detectProjectCommands(
           fileContents.filter((file) => !file.binary).map(({ path, content }) => ({ path, content })),
         );
+
         const commandsMessage = createCommandsMessage(commands);
 
+        /*
+         * The clone already wrote every file into the container filesystem
+         * (isomorphic-git runs against WebContainer's fs). Embedding the file
+         * contents into this message would duplicate the whole project inside
+         * the chat history — for a large repository that alone pushes every
+         * subsequent chat request over the server's body limit and makes the
+         * chat unusable. The files are persisted as the chat's snapshot
+         * instead and the message only records what happened.
+         */
         const filesMessage = createMessage({
           role: 'assistant',
           id: generateId(),
-          text: `Cloning the repo ${repoUrl} into ${workdir}
-${
-  skippedFiles.length > 0
-    ? `\nSkipped files (${skippedFiles.length}):
-${skippedFiles.map((f) => `- ${f}`).join('\n')}`
-    : ''
-}
-
-<boltArtifact id="imported-files" title="Git Cloned Files" type="bundled">
-${fileContents
-  .map(
-    (file) =>
-      `<boltAction type="file" filePath="${file.path}"${file.binary ? ' binary="base64"' : ''}>
-${file.binary ? file.content : escapeBoltTags(file.content)}
-</boltAction>`,
-  )
-  .join('\n')}
-</boltArtifact>`,
+          text: createCloneSummaryText(repoUrl, workdir, skippedFiles),
         }) as UIMessage;
 
         const messages: UIMessage[] = [filesMessage];
@@ -107,10 +105,15 @@ ${file.binary ? file.content : escapeBoltTags(file.content)}
         }
 
         // Remember the git origin so exporting suggests the same repository.
-        await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages, {
-          gitUrl: repoUrl,
-          gitBranch: branch,
-        });
+        await importChat(
+          `Git Project:${repoUrl.split('/').slice(-1)[0]}`,
+          messages,
+          {
+            gitUrl: repoUrl,
+            gitBranch: branch,
+          },
+          buildImportedFileMap(fileContents, workdir),
+        );
       }
     } catch (error) {
       console.error('Error during import:', error);

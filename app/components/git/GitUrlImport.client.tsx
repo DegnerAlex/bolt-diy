@@ -1,5 +1,5 @@
-import { generateId, type UIMessage } from 'ai';
 import { useStore } from '@nanostores/react';
+import { generateId, type UIMessage } from 'ai';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
@@ -10,11 +10,10 @@ import { LoadingOverlay } from '~/components/ui/LoadingOverlay';
 import { useGit } from '~/lib/hooks/useGit';
 import { useChatHistory } from '~/lib/persistence';
 import { createMessage } from '~/lib/persistence/messageMigration';
-import { githubConnection, resolveGithubToken } from '~/lib/stores/github';
 import { gitImportSettings } from '~/lib/stores/gitImportSettings';
-import { createCommandsMessage, detectProjectCommands, escapeBoltTags } from '~/utils/projectCommands';
-import { buildImportFiles } from '~/utils/git-import';
-
+import { githubConnection, resolveGithubToken } from '~/lib/stores/github';
+import { buildImportFiles, buildImportedFileMap, createCloneSummaryText } from '~/utils/git-import';
+import { createCommandsMessage, detectProjectCommands } from '~/utils/projectCommands';
 
 export function GitUrlImport() {
   const [searchParams] = useSearchParams();
@@ -32,39 +31,41 @@ export function GitUrlImport() {
 
     if (repoUrl) {
       try {
-        // The GitHub connection token (Settings > Connections) or the
-        // server-side env token (VITE_GITHUB_ACCESS_TOKEN) authenticates
-        // private repositories without an interactive prompt.
+        /*
+         * The GitHub connection token (Settings > Connections) or the
+         * server-side env token (VITE_GITHUB_ACCESS_TOKEN) authenticates
+         * private repositories without an interactive prompt.
+         */
         const connectionToken = githubConnectionState?.token;
         const token = connectionToken || (await resolveGithubToken());
 
         const { workdir, data } = await gitClone(repoUrl, { token: token || undefined });
 
         if (importChat) {
-          const { files: fileContents } = buildImportFiles(data, {
+          const { files: fileContents, skipped: skippedFiles } = buildImportFiles(data, {
             importBinaries: importSettings.importBinaries,
             limitsEnabled: importSettings.limitsEnabled,
             maxFileSize: importSettings.maxFileSize,
             maxTotalSize: importSettings.maxTotalSize,
           });
 
-          const commands = await detectProjectCommands(fileContents);
+          const commands = await detectProjectCommands(
+            fileContents.filter((file) => !file.binary).map(({ path, content }) => ({ path, content })),
+          );
+
           const commandsMessage = createCommandsMessage(commands);
 
+          /*
+           * The clone already wrote the files into the container filesystem;
+           * embedding them into the message would duplicate the whole project
+           * in the chat history (a large repository would push every chat
+           * request over the body limit). The file map is persisted as the
+           * chat's snapshot instead.
+           */
           const filesMessage = createMessage({
             role: 'assistant',
             id: generateId(),
-            text: `Cloning the repo ${repoUrl} into ${workdir}
-<boltArtifact id="imported-files" title="Git Cloned Files"  type="bundled">
-${fileContents
-  .map(
-    (file) =>
-      `<boltAction type="file" filePath="${file.path}"${file.binary ? ' binary="base64"' : ''}>
-${file.binary ? file.content : escapeBoltTags(file.content)}
-</boltAction>`,
-  )
-  .join('\n')}
-</boltArtifact>`,
+            text: createCloneSummaryText(repoUrl, workdir, skippedFiles),
           }) as UIMessage;
 
           const messages: UIMessage[] = [filesMessage];
@@ -80,7 +81,12 @@ ${file.binary ? file.content : escapeBoltTags(file.content)}
             messages.push(commandsMessage);
           }
 
-          await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages, { gitUrl: repoUrl });
+          await importChat(
+            `Git Project:${repoUrl.split('/').slice(-1)[0]}`,
+            messages,
+            { gitUrl: repoUrl },
+            buildImportedFileMap(fileContents, workdir),
+          );
         }
       } catch (error) {
         console.error('Error during import:', error);

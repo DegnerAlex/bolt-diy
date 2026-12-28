@@ -283,8 +283,12 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             description.set(getChatHistoryTitle(storedMessages));
             chatId.set(storedMessages.id);
             chatMetadata.set(storedMessages.metadata);
-            // eslint-disable-next-line no-console
-            console.log('[loadHistory] metadata from db:', JSON.stringify(storedMessages.metadata), new Error().stack?.split('\n').slice(1, 3).join(' | '));
+
+            console.log(
+              '[loadHistory] metadata from db:',
+              JSON.stringify(storedMessages.metadata),
+              new Error().stack?.split('\n').slice(1, 3).join(' | '),
+            );
           } else {
             navigate('/', { replace: true });
           }
@@ -632,13 +636,49 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         console.log(error);
       }
     },
-    importChat: async (description: string, messages: UIMessage[], metadata?: IChatMetadata) => {
+    importChat: async (
+      description: string,
+      messages: UIMessage[],
+      metadata?: IChatMetadata,
+      snapshotFiles?: FileMap,
+    ) => {
       if (!db) {
         return;
       }
 
       try {
         const newId = await createChatFromMessages(db, description, messages, metadata);
+
+        /*
+         * Imports that place the project in the container without embedding
+         * every file into a message (git clone imports) persist the file map
+         * as the chat's initial snapshot. `preserveMessagesOnRestore` keeps
+         * the freshly created messages visible while a reload still restores
+         * the container from these files. Snapshots are keyed by the record's
+         * primary id, which is what the load path reads snapshots by.
+         */
+        if (snapshotFiles && Object.keys(snapshotFiles).length > 0) {
+          try {
+            const chatRecord = await getMessagesByUrlIdRaw(db, newId);
+            const snapshotChatId = chatRecord?.id ?? newId;
+
+            await setSnapshot(db, snapshotChatId, {
+              chatIndex: messages[messages.length - 1]?.id ?? newId,
+              files: snapshotFiles,
+              preserveMessagesOnRestore: true,
+            });
+
+            invalidateChatCache(newId);
+
+            if (snapshotChatId !== newId) {
+              invalidateChatCache(snapshotChatId);
+            }
+          } catch (error) {
+            console.error('Failed to save the imported project snapshot:', error);
+            toast.error('Failed to save the imported project files.');
+          }
+        }
+
         navigate(`/chat/${newId}`);
         toast.success('Chat imported successfully');
       } catch (error) {
