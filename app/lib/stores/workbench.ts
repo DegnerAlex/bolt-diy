@@ -170,6 +170,11 @@ export class WorkbenchStore {
     return this.#filesStore.files;
   }
 
+  /** The store owning the WebContainer watch subscription (`session/sync`). */
+  get filesStore() {
+    return this.#filesStore;
+  }
+
   get currentDocument(): ReadableAtom<EditorDocument | undefined> {
     return this.#editorStore.currentDocument;
   }
@@ -559,7 +564,8 @@ export class WorkbenchStore {
         }
       }
 
-      return success;    } catch (error) {
+      return success;
+    } catch (error) {
       console.error('Failed to create file:', error);
       throw error;
     }
@@ -875,9 +881,11 @@ export class WorkbenchStore {
        * in the file tree and editor.
        */
       if (!this.#filesStore.getFile(fullPath)) {
-        // Binary actions carry base64 content — register the decoded bytes
-        // so the file is stored with `isBinary: true`. Whitespace is stripped
-        // first: the parser appends a trailing newline to file contents.
+        /*
+         * Binary actions carry base64 content — register the decoded bytes
+         * so the file is stored with `isBinary: true`. Whitespace is stripped
+         * first: the parser appends a trailing newline to file contents.
+         */
         const fileContent =
           'binary' in data.action && data.action.binary
             ? new Uint8Array(Buffer.from(data.action.content.replace(/\s+/g, ''), 'base64'))

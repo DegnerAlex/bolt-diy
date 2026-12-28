@@ -71,8 +71,27 @@ export class FilesStore {
    */
   files: MapStore<FileMap> = import.meta.hot?.data.files ?? map({});
 
+  /**
+   * Subscriptions for raw watch events, used by the session sync bridge
+   * (CHANGE_PLAN layer 2): watcher output is the single choke point where
+   * every file mutation — agent tools, terminal commands, editor edits —
+   * becomes observable.
+   */
+  #watchEventListeners = new Set<(events: PathWatcherEvent[]) => void>();
+
   get filesCount() {
     return Object.values(this.files.get()).filter((entry) => entry?.type === 'file').length;
+  }
+
+  /**
+   * Subscribes to raw WebContainer watch events. Returns an unsubscribe
+   * function; events are the coalesced buffer output, already applied to the
+   * store.
+   */
+  onWatchEvent(listener: (events: PathWatcherEvent[]) => void): () => void {
+    this.#watchEventListeners.add(listener);
+
+    return () => this.#watchEventListeners.delete(listener);
   }
 
   constructor(webcontainerPromise: Promise<WebContainer>) {
@@ -776,10 +795,17 @@ export class FilesStore {
   }
 
   #processEventBuffer(events: Array<[events: PathWatcherEvent[]]>) {
-    const nextFiles = applyFileWatchEvents(this.files.get(), events.flat(2));
+    const flatEvents = events.flat(2);
+    const nextFiles = applyFileWatchEvents(this.files.get(), flatEvents);
 
     if (nextFiles) {
       this.files.set(nextFiles);
+    }
+
+    if (flatEvents.length > 0) {
+      for (const listener of this.#watchEventListeners) {
+        listener(flatEvents);
+      }
     }
   }
 
