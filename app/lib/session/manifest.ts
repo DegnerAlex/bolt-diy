@@ -84,6 +84,35 @@ export function selectContextUploads(
   return selected;
 }
 
+/**
+ * Picks the manifest entries whose contents are worth having on the server:
+ * text files small enough to ever be inlined into a prompt, under the shared
+ * total budget, smallest first — the same selection rule the server's prompt
+ * builder applies to the stored contents. Used by the sync queue so recovery
+ * and reconciliation respect the budget instead of re-uploading binaries and
+ * oversized files the server will never inline.
+ */
+export function selectContextBudget(entries: ManifestEntry[]): ManifestEntry[] {
+  const candidates = entries
+    .filter((entry) => !entry.isBinary && entry.size <= CONTEXT_FILE_LIMIT_BYTES)
+    .sort((a, b) => a.size - b.size);
+
+  const selected: ManifestEntry[] = [];
+
+  let totalChars = 0;
+
+  for (const entry of candidates) {
+    if (totalChars + entry.size > CONTEXT_TOTAL_LIMIT_CHARS) {
+      continue;
+    }
+
+    selected.push(entry);
+    totalChars += entry.size;
+  }
+
+  return selected;
+}
+
 export interface ManifestDiff {
   /** Local files whose hash differs from the server's — contents must be uploaded. */
   changed: ManifestEntry[];

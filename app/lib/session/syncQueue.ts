@@ -1,3 +1,4 @@
+import { selectContextBudget } from './manifest';
 import type { FileDelta, FileUpsert, ManifestEntry } from '~/lib/.server/session/store';
 
 /*
@@ -393,9 +394,11 @@ export class SessionSync {
 
   /**
    * Server state loss (restart, redeploy, new instance): create a fresh
-   * session and re-queue the whole local state, so the store repopulates
-   * without any user action. Bounded by the flush budget — a permanently
-   * broken server just makes `flush` return false.
+   * session and re-queue the local state, so the store repopulates without
+   * any user action. The queue respects the shared context budget — the
+   * server keeps context, not a repository backup, and the client's full
+   * copy lives in its IndexedDB snapshot. Bounded by the flush budget — a
+   * permanently broken server just makes `flush` return false.
    */
   async #recreateSession(chatToken: string): Promise<void> {
     const revision = await this.#deps.transport.init(chatToken);
@@ -406,10 +409,11 @@ export class SessionSync {
 
     this.#session = { chatToken, revision };
 
-    // The fresh store is empty: everything the project holds must go up again.
+    // The fresh store is empty: re-queue the context-relevant local files.
     const local = await this.#deps.buildLocalManifest();
+    const budget = selectContextBudget(local);
 
-    for (const entry of local) {
+    for (const entry of budget) {
       const content = this.#deps.resolveContent(entry.path, entry.isBinary);
 
       if (content === undefined) {
