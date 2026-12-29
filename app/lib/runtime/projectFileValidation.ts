@@ -31,8 +31,6 @@ export async function validateProjectSource(
 
   try {
     await parse(content);
-
-    return { content };
   } catch (error) {
     const corrected = /\.tsx$/i.test(filePath) ? fixEarlyJsxMapBrace(content, error) : undefined;
 
@@ -63,6 +61,61 @@ export async function validateProjectSource(
         : 'Fix the generated code, preserve real line breaks, and retry.';
     throw new Error(`Syntax check failed for ${filePath}: ${detail}. File was not saved. ${hint}`);
   }
+
+  /*
+   * Duplicate named imports parse fine but break the bundler after the save
+   * ("Identifier 'X' has already been declared") — reject them here, where
+   * the model can fix the file within the same agent loop.
+   */
+  const duplicate = findDuplicateImportBinding(content);
+
+  if (duplicate) {
+    throw new Error(
+      `Syntax check failed for ${filePath}: Duplicate import of '${duplicate}'. File was not saved. Remove the repeated import statement and retry.`,
+    );
+  }
+
+  return { content };
+}
+
+/**
+ * Finds a value binding imported more than once across import statements
+ * (`import { MapPin } …` twice, a default plus a named import of the same
+ * name, …). Type-only imports are skipped: they share the type namespace and
+ * coexist legally with value imports.
+ */
+function findDuplicateImportBinding(content: string): string | undefined {
+  const seen = new Set<string>();
+  const statement = /import\s+(type\s+)?(?:(\w+)\s*,\s*)?(?:\{([^}]*)\}|\*\s+as\s+(\w+))?\s*from\s*['"]/g;
+
+  for (const match of content.matchAll(statement)) {
+    if (match[1]) {
+      continue; // `import type …` declares no value binding
+    }
+
+    const bindings = [match[2], match[4]].filter((name): name is string => Boolean(name));
+
+    if (match[3]) {
+      for (const specifier of match[3].split(',')) {
+        const name = specifier.trim().replace(/^type\s+/, '');
+        const binding = name.split(/\s+as\s+/).pop()?.trim();
+
+        if (binding && /^[A-Za-z_$][\w$]*$/.test(binding)) {
+          bindings.push(binding);
+        }
+      }
+    }
+
+    for (const binding of bindings) {
+      if (seen.has(binding)) {
+        return binding;
+      }
+
+      seen.add(binding);
+    }
+  }
+
+  return undefined;
 }
 
 function fixEarlyJsxMapBrace(content: string, error: unknown): string | undefined {

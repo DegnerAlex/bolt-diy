@@ -28,6 +28,28 @@ describe('project source validation', () => {
     await expect(validateProjectSource(filePath, content)).resolves.toEqual({ content });
   });
 
+  it('rejects a duplicated named import with an actionable message', async () => {
+    const content = [
+      "import { Laptop, MapPin, MonitorSmartphone, Quote } from 'lucide-react';",
+      "import { MapPin } from 'lucide-react';",
+      "export const Page = () => <main>Hi</main>;",
+    ].join('\n');
+
+    await expect(validateProjectSource('src/Page.tsx', content)).rejects.toThrow(
+      /Duplicate import of 'MapPin'/,
+    );
+  });
+
+  it('allows a type-only import next to a value import of the same name', async () => {
+    const content = [
+      "import type { MapPin } from 'lucide-react';",
+      "import { MapPin } from 'lucide-react';",
+      "export const Page = () => <main>Hi</main>;",
+    ].join('\n');
+
+    await expect(validateProjectSource('src/Page.tsx', content)).resolves.toEqual({ content });
+  });
+
   it('rejects the flattened import and function shown in the failed preview', async () => {
     await expect(
       validateProjectSource('src/App.tsx', "import { ArrowRight } from 'lucide-react' function App() {}"),
