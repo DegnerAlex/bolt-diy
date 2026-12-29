@@ -2,9 +2,10 @@ import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { toApiErrorResponse } from '~/lib/.server/api/errors';
 import { readJsonBody } from '~/lib/.server/api/read-body';
-import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
-import { getSessionStore, isSessionStoreEnabled } from '~/lib/.server/session/store';
+import { invalidTokenResponse, sessionEnv, sessionRouteGate } from '~/lib/.server/session/route-helpers';
+import { getSessionStore } from '~/lib/.server/session/store';
 import { withSecurity } from '~/lib/security';
+import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
 
 /*
  * Revision-guarded delta sync for one chat session: content upserts and path
@@ -36,16 +37,15 @@ const syncBodySchema = z.object({
 
 export const action = withSecurity(
   async ({ params, request, context }: ActionFunctionArgs) => {
-    const env = context.cloudflare?.env as unknown as Partial<Record<string, unknown>> | undefined;
+    const env = sessionEnv(context);
+    const gate = sessionRouteGate(env);
 
-    if (!isSessionStoreEnabled(env)) {
-      return new Response('Session store is disabled', { status: 503 });
+    if (gate) {
+      return gate;
     }
 
-    const { token } = params;
-
-    if (!isValidChatToken(token)) {
-      return Response.json({ error: true, message: 'Invalid chat token', statusCode: 400 }, { status: 400 });
+    if (!isValidChatToken(params.token)) {
+      return invalidTokenResponse();
     }
 
     try {
@@ -65,7 +65,7 @@ export const action = withSecurity(
         return Response.json({ error: true, message: 'Invalid sync payload', statusCode: 400 }, { status: 400 });
       }
 
-      const outcome = await getSessionStore(env).applyDelta(token!, delta.baseRevision, {
+      const outcome = await getSessionStore(env).applyDelta(params.token!, delta.baseRevision, {
         upserted: delta.upserted.map((upsert) => ({
           path: upsert.path,
           content: upsert.content,

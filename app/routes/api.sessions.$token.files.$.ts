@@ -1,8 +1,9 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { hashBytes } from '~/lib/.server/session/d1Store';
-import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
-import { getSessionStore, isSessionStoreEnabled } from '~/lib/.server/session/store';
+import { sessionEnv, sessionRouteGate } from '~/lib/.server/session/route-helpers';
+import { getSessionStore } from '~/lib/.server/session/store';
 import { withSecurity } from '~/lib/security';
+import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
 
 /*
  * Point transfer of a single session file, both directions.
@@ -30,10 +31,11 @@ function parsePathParams(params: { token?: string; '*'?: string }) {
 
 export const loader = withSecurity(
   async ({ params, context }: LoaderFunctionArgs) => {
-    const env = context.cloudflare?.env as unknown as Partial<Record<string, unknown>> | undefined;
+    const env = sessionEnv(context);
+    const gate = sessionRouteGate(env);
 
-    if (!isSessionStoreEnabled(env)) {
-      return new Response('Session store is disabled', { status: 503 });
+    if (gate) {
+      return gate;
     }
 
     const parsed = parsePathParams(params);
@@ -64,10 +66,11 @@ export const loader = withSecurity(
 
 export const action = withSecurity(
   async ({ params, request, context }: ActionFunctionArgs) => {
-    const env = context.cloudflare?.env as unknown as Partial<Record<string, unknown>> | undefined;
+    const env = sessionEnv(context);
+    const gate = sessionRouteGate(env);
 
-    if (!isSessionStoreEnabled(env)) {
-      return new Response('Session store is disabled', { status: 503 });
+    if (gate) {
+      return gate;
     }
 
     const parsed = parsePathParams(params);

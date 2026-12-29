@@ -2,9 +2,10 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { toApiErrorResponse } from '~/lib/.server/api/errors';
 import { readJsonBody } from '~/lib/.server/api/read-body';
-import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
-import { getSessionStore, isSessionStoreEnabled, type ManifestEntry } from '~/lib/.server/session/store';
+import { invalidTokenResponse, sessionEnv, sessionRouteGate } from '~/lib/.server/session/route-helpers';
+import { getSessionStore, type ManifestEntry } from '~/lib/.server/session/store';
 import { withSecurity } from '~/lib/security';
+import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
 
 /*
  * Manifest exchange for one chat session.
@@ -33,37 +34,20 @@ const manifestBodySchema = z.object({
     .max(MAX_MANIFEST_ENTRIES),
 });
 
-function parseToken(params: { token?: string }): { token: string } | { response: Response } {
-  const { token } = params;
-
-  if (!isValidChatToken(token)) {
-    return {
-      response: Response.json({ error: true, message: 'Invalid chat token', statusCode: 400 }, { status: 400 }),
-    };
-  }
-
-  return { token: token! };
-}
-
-function envFrom(context: { cloudflare?: { env?: unknown } }): Partial<Record<string, unknown>> | undefined {
-  return context.cloudflare?.env as unknown as Partial<Record<string, unknown>> | undefined;
-}
-
 export const loader = withSecurity(
   async ({ params, context }: LoaderFunctionArgs) => {
-    const env = envFrom(context);
+    const env = sessionEnv(context);
+    const gate = sessionRouteGate(env);
 
-    if (!isSessionStoreEnabled(env)) {
-      return new Response('Session store is disabled', { status: 503 });
+    if (gate) {
+      return gate;
     }
 
-    const parsed = parseToken(params);
-
-    if ('response' in parsed) {
-      return parsed.response;
+    if (!isValidChatToken(params.token)) {
+      return invalidTokenResponse();
     }
 
-    const manifest = await getSessionStore(env).getManifest(parsed.token);
+    const manifest = await getSessionStore(env).getManifest(params.token!);
 
     if (!manifest) {
       return Response.json({ error: true, message: 'Session not found', statusCode: 404 }, { status: 404 });
@@ -76,16 +60,15 @@ export const loader = withSecurity(
 
 export const action = withSecurity(
   async ({ params, request, context }: ActionFunctionArgs) => {
-    const env = envFrom(context);
+    const env = sessionEnv(context);
+    const gate = sessionRouteGate(env);
 
-    if (!isSessionStoreEnabled(env)) {
-      return new Response('Session store is disabled', { status: 503 });
+    if (gate) {
+      return gate;
     }
 
-    const parsed = parseToken(params);
-
-    if ('response' in parsed) {
-      return parsed.response;
+    if (!isValidChatToken(params.token)) {
+      return invalidTokenResponse();
     }
 
     try {
@@ -96,7 +79,7 @@ export const action = withSecurity(
         return Response.json({ error: true, message: 'Invalid file path', statusCode: 400 }, { status: 400 });
       }
 
-      const outcome = await getSessionStore(env).putManifest(parsed.token!, entries as ManifestEntry[]);
+      const outcome = await getSessionStore(env).putManifest(params.token!, entries as ManifestEntry[]);
 
       if (outcome.status === 'no-session') {
         return Response.json({ error: true, message: 'Session not found', statusCode: 404 }, { status: 404 });

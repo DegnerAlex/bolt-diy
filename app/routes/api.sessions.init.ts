@@ -2,9 +2,10 @@ import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { toApiErrorResponse } from '~/lib/.server/api/errors';
 import { readJsonBody } from '~/lib/.server/api/read-body';
-import { isValidChatToken } from '~/lib/session/tokens';
-import { getSessionStore, isSessionStoreEnabled } from '~/lib/.server/session/store';
+import { invalidTokenResponse, sessionEnv, sessionRouteGate } from '~/lib/.server/session/route-helpers';
+import { getSessionStore } from '~/lib/.server/session/store';
 import { withSecurity } from '~/lib/security';
+import { isValidChatToken } from '~/lib/session/tokens';
 
 /**
  * Creates (or confirms) the server-side session for a chat. Idempotent: the
@@ -12,10 +13,11 @@ import { withSecurity } from '~/lib/security';
  */
 export const action = withSecurity(
   async ({ request, context }: ActionFunctionArgs) => {
-    const env = context.cloudflare?.env as unknown as Partial<Record<string, unknown>> | undefined;
+    const env = sessionEnv(context);
+    const gate = sessionRouteGate(env);
 
-    if (!isSessionStoreEnabled(env)) {
-      return new Response('Session store is disabled', { status: 503 });
+    if (gate) {
+      return gate;
     }
 
     try {
@@ -23,7 +25,7 @@ export const action = withSecurity(
       const { chatToken } = z.looseObject({ chatToken: z.string() }).parse(body);
 
       if (!isValidChatToken(chatToken)) {
-        return Response.json({ error: true, message: 'Invalid chat token', statusCode: 400 }, { status: 400 });
+        return invalidTokenResponse();
       }
 
       const revision = await getSessionStore(env).initSession(chatToken);

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
 import type { ApplyOutcome, FileDelta, FileUpsert, ManifestEntry, SessionSnapshot, SessionStore } from './store';
+import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
 
 /*
  * SQLite implementation of `SessionStore` through the Cloudflare D1 binding.
@@ -62,15 +62,12 @@ class D1SessionStore implements SessionStore {
   }
 
   async #ensureSchema(): Promise<void> {
-    this.#schemaReady ??= (async () => {
-      for (const statement of SCHEMA_STATEMENTS) {
-        await this.#db.exec(statement);
-      }
-    })().catch((error) => {
-      this.#schemaReady = undefined;
-
-      throw error;
-    });
+    /*
+     * Stores are cheap throwables (D1 prepares statements per call), but the
+     * schema exec is not: cache the promise per underlying database so a
+     * store-per-request pattern does not re-run the DDL every time.
+     */
+    this.#schemaReady ??= schemaReadyFor(this.#db);
 
     return this.#schemaReady;
   }
@@ -259,6 +256,37 @@ class D1SessionStore implements SessionStore {
     return { revision: current, entries };
   }
 
+  /**
+   * Full file contents for the session in a single query — the chat-route
+   * context builder needs every stored file, so a manifest-plus-N-getFile
+   * pattern would mean one D1 round trip per file.
+   */
+  async getFilesWithContent(chatToken: string): Promise<Map<string, FileUpsert>> {
+    await this.#ensureSchema();
+
+    const rows = await this.#db
+      .prepare(
+        'SELECT path, hash, size, is_binary, content FROM session_files WHERE chat_token = ? AND content IS NOT NULL',
+      )
+      .bind(chatToken)
+      .all<{ path: string; hash: string; size: number; is_binary: number; content: Uint8Array | null }>();
+
+    const files = new Map<string, FileUpsert>();
+
+    for (const row of rows.results ?? []) {
+      if (row.content === null) {
+        continue;
+      }
+
+      const bytes = Buffer.from(row.content);
+      const content = row.is_binary === 1 ? bytes.toString('base64') : bytes.toString('utf8');
+
+      files.set(row.path, { path: row.path, content, isBinary: row.is_binary === 1 });
+    }
+
+    return files;
+  }
+
   async putFile(chatToken: string, upsert: FileUpsert): Promise<ApplyOutcome> {
     await this.#ensureSchema();
 
@@ -334,6 +362,26 @@ class D1SessionStore implements SessionStore {
 
     await this.#db.prepare('DELETE FROM sessions WHERE chat_token = ?').bind(chatToken).run();
   }
+}
+
+const schemaReadyByDatabase = new WeakMap<D1Database, Promise<void>>();
+
+function schemaReadyFor(db: D1Database): Promise<void> {
+  let ready = schemaReadyByDatabase.get(db);
+
+  ready ??= (async () => {
+    for (const statement of SCHEMA_STATEMENTS) {
+      await db.exec(statement);
+    }
+  })().catch((error) => {
+    schemaReadyByDatabase.delete(db);
+
+    throw error;
+  });
+
+  schemaReadyByDatabase.set(db, ready);
+
+  return ready;
 }
 
 export function createSessionStore(database: D1Database): SessionStore {

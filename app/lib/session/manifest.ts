@@ -27,22 +27,19 @@ async function digest(bytes: Uint8Array): Promise<string> {
 
 /** Builds the local manifest entries; folder entries are skipped (implicit on the server). */
 export async function buildLocalManifest(files: FileMap): Promise<ManifestEntry[]> {
-  const entries: ManifestEntry[] = [];
+  const fileEntries = Object.entries(files).filter(
+    (entry): entry is [string, { type: 'file'; content: string; isBinary: boolean }] =>
+      entry[1]?.type === 'file' && entry[1].content.length > 0,
+  );
 
-  for (const [path, entry] of Object.entries(files)) {
-    if (entry?.type !== 'file' || entry.content.length === 0) {
-      continue;
-    }
-
-    entries.push({
+  return Promise.all(
+    fileEntries.map(async ([path, entry]) => ({
       path,
       hash: await hashContent(entry.content, entry.isBinary),
       size: entry.isBinary ? Buffer.from(entry.content, 'base64').byteLength : encoder.encode(entry.content).byteLength,
       isBinary: entry.isBinary,
-    });
-  }
-
-  return entries;
+    })),
+  );
 }
 
 export interface ManifestDiff {

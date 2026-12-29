@@ -22,7 +22,6 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage, parseOpenAILikePrices } from '~/lib/.server/llm/utils';
-import { isValidChatToken } from '~/lib/session/tokens';
 import { getSessionStore, isSessionStoreEnabled } from '~/lib/.server/session/store';
 import { appendSessionSummary } from '~/lib/.server/session/summary';
 import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
@@ -34,6 +33,7 @@ import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapter
 import { getProjectToolNames, projectToolDefinitions } from '~/lib/runtime/projectMcp.shared';
 import { withSecurity } from '~/lib/security';
 import { MCPService } from '~/lib/services/mcpService';
+import { isValidChatToken } from '~/lib/session/tokens';
 import type { ContextAnnotation, ProgressAnnotation, ToolCallAnnotation } from '~/types/context';
 import type { IProviderSetting } from '~/types/model';
 import { WORK_DIR } from '~/utils/constants';
@@ -78,13 +78,10 @@ async function resolveChatSession(
     }
 
     const files: FileMap = {};
+    const contents = await store.getFilesWithContent(token);
 
-    for (const entry of manifest.entries) {
-      const file = await store.getFile(token, entry.path);
-
-      if (file) {
-        files[entry.path] = { type: 'file', content: file.content, isBinary: file.isBinary };
-      }
+    for (const [path, upsert] of contents) {
+      files[path] = { type: 'file', content: upsert.content, isBinary: upsert.isBinary };
     }
 
     const summary = await store.getSummary(token);

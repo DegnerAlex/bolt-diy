@@ -1,7 +1,7 @@
-import { buildLocalManifest, diffManifests } from './manifest';
+import { buildLocalManifest } from './manifest';
 import { SessionSync } from './syncQueue';
-import { generateChatToken, isValidChatToken } from '~/lib/session/tokens';
 import type { FileDelta, FileUpsert, ManifestEntry } from '~/lib/.server/session/store';
+import { generateChatToken, isValidChatToken } from '~/lib/session/tokens';
 import type { FileMap } from '~/lib/stores/files';
 import { workbenchStore } from '~/lib/stores/workbench';
 
@@ -93,6 +93,26 @@ const fetchTransport: SyncTransportLike = {
     return (await response.json()) as { revision: number; entries: ManifestEntry[] };
   },
 
+  async putManifest(chatToken, entries) {
+    const response = await fetch(`/api/sessions/${chatToken}/manifest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entries }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Session manifest failed: ${response.status}`);
+    }
+
+    const body = (await parseBody(response)) as { revision?: number };
+
+    if (typeof body?.revision !== 'number') {
+      throw new Error('Session manifest returned no revision');
+    }
+
+    return body.revision;
+  },
+
   async sync(chatToken, baseRevision, delta) {
     const response = await fetch(`/api/sessions/${chatToken}/sync`, {
       method: 'POST',
@@ -121,6 +141,7 @@ const fetchTransport: SyncTransportLike = {
 type SyncTransportLike = {
   init: (chatToken: string) => Promise<number | 'disabled'>;
   getManifest: (chatToken: string) => Promise<{ revision: number; entries: ManifestEntry[] }>;
+  putManifest: (chatToken: string, entries: ManifestEntry[]) => Promise<number>;
   sync: (chatToken: string, baseRevision: number, delta: FileDelta) => Promise<number | 'resync'>;
 };
 
@@ -218,17 +239,7 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
       return true;
     }
 
-    const manifestResponse = await fetch(`/api/sessions/${session.chatToken}/manifest`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries }),
-    });
-
-    if (!manifestResponse.ok) {
-      return false;
-    }
-
-    let revision = ((await manifestResponse.json()) as { revision: number }).revision;
+    let revision = await fetchTransport.putManifest(session.chatToken, entries);
 
     const MAX_BATCH_FILES = 200;
     const MAX_BATCH_BYTES = 8 * 1024 * 1024;
@@ -332,35 +343,6 @@ export async function flushSessionSync(): Promise<boolean> {
 
   return flushing;
 }
-
-/** Reconciles the server against the project state when the client is ahead. */
-export async function reconcileSessionSync(): Promise<boolean> {
-  if (!sync.state) {
-    return false;
-  }
-
-  const server = await fetchTransport.getManifest(sync.state.chatToken);
-  const local = await buildLocalManifest(workbenchStore.files.get());
-  const diff = diffManifests(server.entries, local);
-
-  for (const entry of diff.changed) {
-    const content = workbenchStore.files.get()[entry.path];
-
-    if (content?.type === 'file') {
-      sync.queueUpsert({ path: entry.path, content: content.content, isBinary: content.isBinary });
-    } else {
-      sync.queueDelete(entry.path);
-    }
-  }
-
-  for (const path of diff.missingLocally) {
-    sync.queueDelete(path);
-  }
-
-  return flushSessionSync();
-}
-
-export { markDirty as __markSessionFileDirty };
 
 // The watcher subscription is set up once by `startChatSessionSync`.
 let unsubscribeWatcher: (() => void) | undefined;

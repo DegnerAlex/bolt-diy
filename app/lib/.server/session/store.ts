@@ -67,6 +67,9 @@ export interface SessionStore {
   putManifest(chatToken: string, entries: ManifestEntry[]): Promise<ApplyOutcome>;
   getManifest(chatToken: string): Promise<SessionSnapshot | undefined>;
 
+  /** Full file contents in a single query (chat-route context building). */
+  getFilesWithContent(chatToken: string): Promise<Map<string, FileUpsert>>;
+
   /** Stores one file with a revision bump (the point-sync path for large files). */
   putFile(chatToken: string, upsert: FileUpsert): Promise<ApplyOutcome>;
 
