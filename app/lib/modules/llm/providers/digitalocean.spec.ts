@@ -91,3 +91,27 @@ describe('DigitalOceanProvider.getDynamicModels', () => {
     }
   });
 });
+
+describe('DigitalOceanProvider.getModelInstance', () => {
+  it('falls back to the metadata base URL when DIGITALOCEAN_API_BASE_URL is unset', () => {
+    const instance = provider.getModelInstance({
+      model: 'glm-5.3-flash',
+      serverEnv: { DIGITALOCEAN_API_KEY: 'k' } as never,
+    });
+
+    expect(instance).toBeDefined();
+  });
+
+  it('still throws when neither settings nor environment carry a key', () => {
+    vi.stubEnv('DIGITALOCEAN_API_KEY', '');
+    vi.stubEnv('DIGITALOCEAN_ACCESS_TOKEN', '');
+
+    try {
+      expect(() => provider.getModelInstance({ model: 'glm-5.3-flash', serverEnv: {} as never })).toThrow(
+        /Missing configuration/,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

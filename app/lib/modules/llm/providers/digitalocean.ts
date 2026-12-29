@@ -99,7 +99,8 @@ export default class DigitalOceanProvider extends BaseProvider {
     const baseUrl =
       serverEnv.DIGITALOCEAN_API_BASE_URL ||
       settings?.DIGITALOCEAN_API_BASE_URL ||
-      process?.env?.DIGITALOCEAN_API_BASE_URL;
+      process?.env?.DIGITALOCEAN_API_BASE_URL ||
+      this.config.baseUrl;
 
     const apiKey = this._resolveApiKey(apiKeys, settings, serverEnv);
 
@@ -199,7 +200,8 @@ export default class DigitalOceanProvider extends BaseProvider {
     const baseUrl =
       envRecord.DIGITALOCEAN_API_BASE_URL ||
       providerSettings?.[this.name]?.DIGITALOCEAN_API_BASE_URL ||
-      process?.env?.DIGITALOCEAN_API_BASE_URL;
+      process?.env?.DIGITALOCEAN_API_BASE_URL ||
+      this.config.baseUrl;
 
     if (!baseUrl || !apiKey) {
       throw new Error(`Missing configuration for ${this.name} provider`);
