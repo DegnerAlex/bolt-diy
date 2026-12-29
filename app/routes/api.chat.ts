@@ -53,10 +53,15 @@ export const action = withSecurity(chatAction, {
  * summary when the session exists and has context; `undefined` makes the
  * request fall back to the legacy full-payload path. Session tokens are never
  * logged.
+ *
+ * `agentLoop` skips the inline context entirely: agent mode reads files
+ * through its project tools, so inlining ~100k tokens of project text is
+ * wasted latency — only the running summary comes from the store.
  */
 async function resolveChatSession(
   env: Partial<Record<string, unknown>> | undefined,
   sessionToken: unknown,
+  agentLoop: boolean,
 ): Promise<{ files: FileMap; summary: string | undefined; token: string } | undefined> {
   if (!isSessionStoreEnabled(env) || !isValidChatToken(sessionToken)) {
     return undefined;
@@ -70,6 +75,14 @@ async function resolveChatSession(
 
     if (revision === undefined) {
       return undefined;
+    }
+
+    if (agentLoop) {
+      const summary = await store.getSummary(token);
+
+      logger.debug(`Session context: inline skipped (agent mode reads files via tools), summary: ${Boolean(summary)}`);
+
+      return { files: {}, summary, token };
     }
 
     const manifest = await store.getManifest(token);
@@ -168,11 +181,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const session = await resolveChatSession(
     context.cloudflare?.env as unknown as Partial<Record<string, unknown>> | undefined,
     body.sessionToken,
+    agentLoopEnabled,
   );
 
   if (session) {
     files = session.files;
-    logger.debug(`Session context: ${Object.keys(session.files).length} files, summary: ${Boolean(session.summary)}`);
   }
 
   const cookieHeader = request.headers.get('Cookie');
