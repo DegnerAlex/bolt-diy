@@ -62,3 +62,6 @@ playwright-report
 test-results
 test-results.json
 test-results-summary.txt
+
+# Local session/d1 state (container deployment)
+.data/

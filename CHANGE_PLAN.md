@@ -108,7 +108,13 @@
 
   - движок: D1-биндинг `SESSION_DB` (`wrangler.jsonc`); `node:sqlite`/`better-sqlite3`
     недоступны внутри workerd (см. §6 Фаза 1);
-  - база: локальный SQLite-файл miniflare в dev; D1 в проде (бэкап = `wrangler d1 export`);
+  - база: локальный SQLite-файл внутри контейнера — miniflare persist-каталог закреплён
+    (`vite.config.ts` → `persistState.path = SESSION_DB_DIR ?? .data/cloudflare-state`),
+    данные сидят в `.data/cloudflare-state/v3/d1/…`; для сохранения сессий при пересоздании
+    контейнера смонтируйте volume на `/app/.data`;
+  - **деплой**: прод = тот же контейнер (`pnpm run dockerstart` → `vite preview` в workerd),
+    тот же D1-биндинг и тот же локальный SQLite — внешний Cloudflare D1 **не требуется**
+    (`wrangler d1 create` не нужен); бэкап = копия каталога `.data/cloudflare-state`;
   - манифест = `SELECT path, hash, size, is_binary FROM session_files` — без чтения BLOB'ов;
   - ленивый baseline естественным образом ложится на схему: дельта-апсерт пишет `content`,
     манифест-записи могут существовать с `content = NULL` (сервер знает хеш, содержимое
@@ -252,6 +258,7 @@
 | Серверный клон недоступен (сеть/токен) | Фолбэк: чанковая заливка с клиента |
 | Потеря IndexedDB (чистка браузера) | Серверный манифест как точка восстановления: resync досылает только расхождение |
 | Cloudflare-деплой в будущем | Интерфейс `SessionStore` остаётся точкой замены реализации (KV/Durable Objects) |
+| Потеря сессий при пересоздании контейнера | SQLite-файлы лежат в `.data/cloudflare-state` внутри контейнера; рекомендуемый volume: `/app/.data` |
 
 ## 8. Критерии готовности
 
@@ -260,3 +267,16 @@
 3. Перезагрузка страницы: контейнер восстанавливается; расхождение с сервером досылается по
    манифест-сверке.
 4. Отключение `SESSION_STORE` полностью возвращает прежнее поведение без ошибок.
+
+## 9. Деплой (контейнер)
+
+Всё, что нужно сессиям, живёт **внутри контейнера**:
+
+- прод стартует той же цепочкой (`dockerstart` → `vite preview` → workerd), что и dev —
+  D1-биндинг `SESSION_DB` эмулируется локальным SQLite;
+- файлы БД закреплены в `.data/cloudflare-state/v3/d1/…` (`vite.config.ts` →
+  `persistState.path = SESSION_DB_DIR ?? .data/cloudflare-state`);
+- рекомендуемая строка compose: volume `bolt-data:/app/.data` — сессии переживают
+  пересоздание контейнера; без volume сессии просто теряются и клиенты прозрачно
+  откатываются на прежний путь (изменений кода не требуется);
+- внешний Cloudflare D1 / `wrangler d1 create` не нужны; бэкап — копия каталога `.data`.
