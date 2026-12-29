@@ -82,7 +82,8 @@ export function createFilesContext(files: FileMap, useRelativePath?: boolean) {
     .map((path) => {
       const dirent = files[path];
 
-      if (!dirent || dirent.type == 'folder') {
+      if (!dirent || dirent.type == 'folder' || dirent.isBinary) {
+        // Binary contents are base64 noise for a text model — never inline them.
         return '';
       }
 

@@ -80,9 +80,39 @@ async function resolveChatSession(
     const files: FileMap = {};
     const contents = await store.getFilesWithContent(token);
 
-    for (const [path, upsert] of contents) {
-      files[path] = { type: 'file', content: upsert.content, isBinary: upsert.isBinary };
+    /*
+     * The prompt cannot inline everything the session holds: binary files
+     * (base64 images) are unreadable to a text model, and the combined size
+     * must fit the model's context window — a 20 MB session otherwise fails
+     * the provider call with context_length_exceeded. Small text files get
+     * priority; everything else stays reachable through the project tools.
+     */
+    const MAX_CONTEXT_FILE_BYTES = 200_000;
+    const MAX_CONTEXT_TOTAL_CHARS = 1_000_000;
+
+    const textFiles = [...contents.values()]
+      .filter((upsert) => !upsert.isBinary)
+      .map((upsert) => ({ upsert, bytes: Buffer.byteLength(upsert.content, 'utf8') }))
+      .filter((item) => item.bytes <= MAX_CONTEXT_FILE_BYTES)
+      .sort((a, b) => a.bytes - b.bytes);
+
+    let totalChars = 0;
+    let included = 0;
+    let skipped = 0;
+
+    for (const item of textFiles) {
+      if (totalChars + item.bytes > MAX_CONTEXT_TOTAL_CHARS) {
+        skipped += 1;
+
+        continue;
+      }
+
+      files[item.upsert.path] = { type: 'file', content: item.upsert.content, isBinary: false };
+      totalChars += item.bytes;
+      included += 1;
     }
+
+    logger.debug(`Session context: ${included} files (${totalChars} chars) inlined, ${skipped} skipped by budget`);
 
     const summary = await store.getSummary(token);
 

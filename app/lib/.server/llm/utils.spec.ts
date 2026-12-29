@@ -184,6 +184,20 @@ describe('createFilesContext', () => {
 
     expect(context).not.toContain('vendor');
   });
+
+  it('never inlines binary contents (base64 images are prompt noise)', () => {
+    const context = createFilesContext({
+      [`${WORK_DIR}/public/images/logo.webp`]: {
+        type: 'file',
+        content: 'iVBORw0KGgoAAAANSUhEUgAA',
+        isBinary: true,
+      },
+      [`${WORK_DIR}/src/App.tsx`]: { type: 'file', content: 'export const App = 1;', isBinary: false },
+    });
+
+    expect(context).toContain('src/App.tsx');
+    expect(context).not.toContain('iVBORw0KGgo');
+  });
 });
 
 describe('extractCurrentContext', () => {
