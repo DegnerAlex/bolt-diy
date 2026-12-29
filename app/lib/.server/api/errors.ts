@@ -201,7 +201,6 @@ export function toSafeStreamErrorMessage(error: unknown): string {
 
   const providerMessage = error instanceof Error ? error.message : String(error);
   const normalizedMessage = providerMessage.toLowerCase();
-
   const statusCode = getStreamErrorStatus(error);
 
   const retryable =
@@ -277,6 +276,13 @@ export function toSafeStreamErrorMessage(error: unknown): string {
     return 'Custom error: Network error. Please check your internet connection and try again.';
   }
 
+  /*
+   * The unmapped catch-all. The client gets a fixed message, but the runtime
+   * log keeps the real provider reason — otherwise a deployment where the
+   * provider behaves unexpectedly is undiagnosable.
+   */
+  logger.error(`Unmapped provider stream error: ${providerMessage.slice(0, 500)}`);
+
   return 'Custom error: The AI provider request failed. Check your provider settings and try again.';
 }
 
@@ -305,9 +311,11 @@ export function toSafeTextStream(stream: ReadableStream<string>): ReadableStream
         }
 
         controller.enqueue(encoder.encode(value));
-      } catch {
+      } catch (error) {
         failed = true;
-        logger.error('Streaming provider error');
+        logger.error(
+          `Streaming provider error: ${error instanceof Error ? error.message : String(error).slice(0, 300)}`,
+        );
         reader.releaseLock();
         controller.enqueue(
           encoder.encode('Custom error: The AI provider request failed. Check your provider settings and try again.'),

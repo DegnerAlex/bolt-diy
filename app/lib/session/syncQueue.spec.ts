@@ -157,6 +157,29 @@ describe('SessionSync', () => {
     expect(sync.pendingCount).toBe(1);
   });
 
+  it('recreates a lost server session and re-uploads the local state', async () => {
+    const transport = createTransport({
+      init: vi.fn(async () => 0),
+      getManifest: vi.fn(async () => ({ revision: 0, entries: [] })),
+      sync: vi
+        .fn<() => Promise<number | 'resync' | 'no-session'>>()
+        .mockResolvedValueOnce('no-session')
+        .mockResolvedValueOnce(1),
+    });
+
+    const sync = createSync(transport);
+
+    await sync.enableSession('t'.repeat(64));
+    sync.queueUpsert({ path: '/home/project/a.ts', content: 'a', isBinary: false });
+
+    expect(await sync.flush()).toBe(true);
+
+    // enableSession + the recreation during flush
+    expect(transport.init).toHaveBeenCalledTimes(2);
+    expect(sync.state?.revision).toBe(1);
+    expect(sync.pendingCount).toBe(0);
+  });
+
   it('reports failure for an oversized file when no point upload is wired', async () => {
     const transport = createTransport();
     const sync = createSync(transport);

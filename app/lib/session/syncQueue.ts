@@ -20,8 +20,8 @@ export interface SyncTransport {
   init(chatToken: string): Promise<number | 'disabled'>;
   getManifest(chatToken: string): Promise<{ revision: number; entries: ManifestEntry[] }>;
 
-  /** Returns the new revision, or `'resync'` on a revision mismatch. */
-  sync(chatToken: string, baseRevision: number, delta: FileDelta): Promise<number | 'resync'>;
+  /** Returns the new revision, `'resync'` on a revision mismatch, or `'no-session'` when the store lost the session. */
+  sync(chatToken: string, baseRevision: number, delta: FileDelta): Promise<number | 'resync' | 'no-session'>;
 }
 
 export interface SyncDeps {
@@ -294,6 +294,18 @@ export class SessionSync {
           return true; // the loop in `flush` continues with the reconciled state
         }
 
+        if (result === 'no-session') {
+          /*
+           * The server lost the session (container restart or redeploy wipes
+           * its local SQLite). The client is the authority: re-create the
+           * session and reconcile — the store repopulates from local state.
+           */
+          this.#requeue(batch);
+          await this.#recreateSession(session.chatToken);
+
+          return true; // the loop in `flush` continues with the fresh session
+        }
+
         this.#session = { ...session, revision: result };
 
         return true;
@@ -357,6 +369,36 @@ export class SessionSync {
         this.#pendingDeletes.add(entry.path);
         this.#pendingUpserts.delete(entry.path);
       }
+    }
+  }
+
+  /**
+   * Server state loss (restart, redeploy, new instance): create a fresh
+   * session and re-queue the whole local state, so the store repopulates
+   * without any user action. Bounded by the flush budget — a permanently
+   * broken server just makes `flush` return false.
+   */
+  async #recreateSession(chatToken: string): Promise<void> {
+    const revision = await this.#deps.transport.init(chatToken);
+
+    if (revision === 'disabled') {
+      throw new Error('Session store became unavailable');
+    }
+
+    this.#session = { chatToken, revision };
+
+    // The fresh store is empty: everything the project holds must go up again.
+    const local = await this.#deps.buildLocalManifest();
+
+    for (const entry of local) {
+      const content = this.#deps.resolveContent(entry.path, entry.isBinary);
+
+      if (content === undefined) {
+        continue;
+      }
+
+      this.#pendingUpserts.set(entry.path, { path: entry.path, content, isBinary: entry.isBinary });
+      this.#pendingDeletes.delete(entry.path);
     }
   }
 }

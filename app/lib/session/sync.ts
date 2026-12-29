@@ -124,6 +124,19 @@ const fetchTransport: SyncTransportLike = {
       return 'resync';
     }
 
+    /*
+     * The session vanished server-side (a container restart or redeploy wipes
+     * the local SQLite). Distinguish it from other failures so the queue can
+     * re-create the session and reconcile.
+     */
+    if (response.status === 404) {
+      const body = (await parseBody(response)) as { message?: string };
+
+      if (body?.message === 'Session not found') {
+        return 'no-session';
+      }
+    }
+
     if (!response.ok) {
       throw new Error(`Session sync failed: ${response.status}`);
     }
@@ -142,7 +155,7 @@ type SyncTransportLike = {
   init: (chatToken: string) => Promise<number | 'disabled'>;
   getManifest: (chatToken: string) => Promise<{ revision: number; entries: ManifestEntry[] }>;
   putManifest: (chatToken: string, entries: ManifestEntry[]) => Promise<number>;
-  sync: (chatToken: string, baseRevision: number, delta: FileDelta) => Promise<number | 'resync'>;
+  sync: (chatToken: string, baseRevision: number, delta: FileDelta) => Promise<number | 'resync' | 'no-session'>;
 };
 
 const sync = new SessionSync({
@@ -262,7 +275,23 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
       return true;
     }
 
-    let revision = await fetchTransport.putManifest(session.chatToken, entries);
+    let revision: number;
+
+    try {
+      revision = await fetchTransport.putManifest(session.chatToken, entries);
+    } catch {
+      /*
+       * The session may have vanished (container restart wipes the local
+       * SQLite): recreate and retry the manifest once.
+       */
+      const state = await sync.enableSession(session.chatToken);
+
+      if (!state) {
+        return false;
+      }
+
+      revision = await fetchTransport.putManifest(session.chatToken, entries);
+    }
 
     const MAX_BATCH_FILES = 200;
     const MAX_BATCH_BYTES = 8 * 1024 * 1024;
@@ -275,11 +304,27 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
         return true;
       }
 
-      const response = await fetch(`/api/sessions/${session.chatToken}/sync`, {
+      let response = await fetch(`/api/sessions/${session.chatToken}/sync`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ baseRevision: revision, upserted: batch, deleted: [] }),
       });
+
+      if (response.status === 404) {
+        // Session lost between manifest and batch: recreate and retry once.
+        const state = await sync.enableSession(session.chatToken);
+
+        if (!state) {
+          return false;
+        }
+
+        revision = state.revision;
+        response = await fetch(`/api/sessions/${session.chatToken}/sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ baseRevision: revision, upserted: batch, deleted: [] }),
+        });
+      }
 
       if (!response.ok) {
         return false;
