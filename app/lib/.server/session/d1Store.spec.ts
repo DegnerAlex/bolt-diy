@@ -169,6 +169,23 @@ describe('d1 session store', () => {
     expect(Buffer.from(file.content, 'base64').toString('base64')).toBe(png);
   });
 
+  it('filters binary and oversized rows out of getFilesWithContent', async () => {
+    await store.initSession(TOKEN);
+
+    await store.applyDelta(TOKEN, 0, {
+      upserted: [
+        { path: '/home/project/text.ts', content: 'text', isBinary: false },
+        { path: '/home/project/logo.webp', content: 'aGVsbG8=', isBinary: true },
+        { path: '/home/project/big.ts', content: 'x'.repeat(250_000), isBinary: false },
+      ],
+      deleted: [],
+    });
+
+    const files = await store.getFilesWithContent(TOKEN, 200_000);
+
+    expect([...files.keys()]).toEqual(['/home/project/text.ts']);
+  });
+
   it('caches and returns the chat summary', async () => {
     await store.initSession(TOKEN);
 

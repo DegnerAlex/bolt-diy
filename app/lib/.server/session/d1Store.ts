@@ -197,39 +197,58 @@ class D1SessionStore implements SessionStore {
 
     const byPath = new Map((existing.results ?? []).map((row) => [row.path, row]));
 
-    const statements = [this.#db.prepare(GUARD_SQL).bind(current, Date.now(), chatToken)];
+    /*
+     * D1 batches have practical statement-count limits, and a full manifest
+     * seed can carry thousands of entries: split into chunks, each chunk one
+     * atomic revision-guarded batch. The drop-unlisted sweep runs only after
+     * the last chunk so an interrupted seed never deletes declared paths.
+     */
+    const MAX_STATEMENTS_PER_BATCH = 500;
+    const chunkSize = MAX_STATEMENTS_PER_BATCH - 1;
 
-    for (const entry of entries) {
-      const row = byPath.get(entry.path);
+    let appliedRevision = current;
 
-      if (row?.hash === entry.hash && (row.is_binary === 1) === entry.isBinary) {
-        continue; // same hash: keep any stored content
+    for (let offset = 0; offset < entries.length; offset += chunkSize) {
+      const statements = [this.#db.prepare(GUARD_SQL).bind(appliedRevision, Date.now(), chatToken)];
+
+      for (const entry of entries.slice(offset, offset + chunkSize)) {
+        const row = byPath.get(entry.path);
+
+        if (row?.hash === entry.hash && (row.is_binary === 1) === entry.isBinary) {
+          continue; // same hash: keep any stored content
+        }
+
+        statements.push(
+          this.#db
+            .prepare(UPSERT_MANIFEST_SQL)
+            .bind(chatToken, entry.path, entry.hash, entry.size, entry.isBinary ? 1 : 0),
+        );
       }
 
-      statements.push(
-        this.#db
-          .prepare(UPSERT_MANIFEST_SQL)
-          .bind(chatToken, entry.path, entry.hash, entry.size, entry.isBinary ? 1 : 0),
-      );
-    }
+      const isLastChunk = offset + chunkSize >= entries.length;
 
-    statements.push(
-      this.#db.prepare(DROP_UNLISTED_SQL).bind(chatToken, JSON.stringify(entries.map((entry) => entry.path))),
-    );
-
-    try {
-      await this.#db.batch(statements);
-    } catch {
-      const revision = await this.#revision(chatToken);
-
-      if (revision === undefined) {
-        return { status: 'no-session' };
+      if (isLastChunk) {
+        statements.push(
+          this.#db.prepare(DROP_UNLISTED_SQL).bind(chatToken, JSON.stringify(entries.map((entry) => entry.path))),
+        );
       }
 
-      return { status: 'resync', revision };
+      try {
+        await this.#db.batch(statements);
+      } catch {
+        const revision = await this.#revision(chatToken);
+
+        if (revision === undefined) {
+          return { status: 'no-session' };
+        }
+
+        return { status: 'resync', revision };
+      }
+
+      appliedRevision += 1;
     }
 
-    return { status: 'applied', revision: current + 1 };
+    return { status: 'applied', revision: appliedRevision };
   }
 
   async getManifest(chatToken: string): Promise<SessionSnapshot | undefined> {

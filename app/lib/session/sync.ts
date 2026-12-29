@@ -204,6 +204,16 @@ let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let flushing: Promise<boolean> | undefined;
 
 function markDirty(path: string, kind: 'upsert' | 'delete') {
+  if (!sync.state) {
+    /*
+     * No armed session (store disabled or between chats): holding the path
+     * would grow the map without bound across a long-lived tab.
+     */
+    dirtyPaths.delete(path);
+
+    return;
+  }
+
   dirtyPaths.set(path, kind);
   scheduleIdleFlush();
 }
@@ -275,93 +285,31 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
       return true;
     }
 
-    let revision: number;
-
-    try {
-      revision = await fetchTransport.putManifest(session.chatToken, entries);
-    } catch {
-      /*
-       * The session may have vanished (container restart wipes the local
-       * SQLite): recreate and retry the manifest once.
-       */
-      const state = await sync.enableSession(session.chatToken);
-
-      if (!state) {
-        return false;
-      }
-
-      revision = await fetchTransport.putManifest(session.chatToken, entries);
-    }
-
-    const MAX_BATCH_FILES = 200;
-    const MAX_BATCH_BYTES = 8 * 1024 * 1024;
-
-    let batch: FileUpsert[] = [];
-    let batchBytes = 0;
-
-    const flushBatch = async (): Promise<boolean> => {
-      if (batch.length === 0) {
-        return true;
-      }
-
-      let response = await fetch(`/api/sessions/${session.chatToken}/sync`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ baseRevision: revision, upserted: batch, deleted: [] }),
-      });
-
-      if (response.status === 404) {
-        // Session lost between manifest and batch: recreate and retry once.
-        const state = await sync.enableSession(session.chatToken);
-
-        if (!state) {
-          return false;
-        }
-
-        revision = state.revision;
-        response = await fetch(`/api/sessions/${session.chatToken}/sync`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ baseRevision: revision, upserted: batch, deleted: [] }),
-        });
-      }
-
-      if (!response.ok) {
-        return false;
-      }
-
-      revision = ((await response.json()) as { revision: number }).revision;
-      batch = [];
-      batchBytes = 0;
-
-      return true;
-    };
+    /*
+     * The manifest declares the whole project; the contents then flow through
+     * the regular sync queue — byte-bounded batches, point upload for files
+     * too large for a batch, and lost-session recovery are all inherited, so
+     * seeding needs no bespoke request handling.
+     */
+    await fetchTransport.putManifest(session.chatToken, entries);
 
     for (const entry of entries) {
       const file = files[entry.path];
 
-      if (file?.type !== 'file') {
+      if (file?.type !== 'file' || file.content.length === 0) {
+        sync.queueDelete(entry.path);
         continue;
       }
 
-      batch.push({ path: entry.path, content: file.content, isBinary: file.isBinary });
-      batchBytes += entry.size;
-
-      if (batch.length >= MAX_BATCH_FILES || batchBytes >= MAX_BATCH_BYTES) {
-        if (!(await flushBatch())) {
-          return false;
-        }
-      }
+      sync.queueUpsert({ path: entry.path, content: file.content, isBinary: file.isBinary });
     }
 
-    if (!(await flushBatch())) {
-      return false;
-    }
+    const synced = await sync.flush({ maxAttempts: 2 });
 
     // Refresh the armed state so the next flush starts from the seeded revision.
     await sync.enableSession(session.chatToken);
 
-    return true;
+    return synced;
   } catch {
     return false;
   }
@@ -386,30 +334,54 @@ export async function flushSessionSync(): Promise<boolean> {
     return false;
   }
 
-  if (dirtyPaths.size > 0) {
-    const delta = drainDirty();
+  const startedAt = Date.now();
+  const OVERALL_BUDGET_MS = CHAT_BARRIER_MS * 2;
 
-    for (const upsert of delta.upserted) {
-      sync.queueUpsert(upsert);
+  let ok = true;
+
+  for (;;) {
+    if (dirtyPaths.size > 0) {
+      const delta = drainDirty();
+
+      for (const upsert of delta.upserted) {
+        sync.queueUpsert(upsert);
+      }
+
+      for (const path of delta.deleted) {
+        sync.queueDelete(path);
+      }
     }
 
-    for (const path of delta.deleted) {
-      sync.queueDelete(path);
+    if (sync.pendingCount === 0) {
+      return ok;
     }
-  }
 
-  if (flushing) {
-    return flushing;
-  }
+    if (flushing) {
+      ok = (await flushing) && ok;
 
-  flushing = sync
-    .flush({ maxMs: CHAT_BARRIER_MS })
-    .catch(() => false)
-    .finally(() => {
+      if (!sync.state) {
+        return false;
+      }
+
+      continue;
+    }
+
+    if (Date.now() - startedAt > OVERALL_BUDGET_MS) {
+      return false;
+    }
+
+    const inFlight = sync.flush({ maxMs: CHAT_BARRIER_MS }).catch(() => false);
+
+    flushing = inFlight.finally(() => {
       flushing = undefined;
     });
 
-  return flushing;
+    ok = (await inFlight) && ok;
+
+    if (!ok) {
+      return false;
+    }
+  }
 }
 
 // The watcher subscription is set up once by `startChatSessionSync`.
