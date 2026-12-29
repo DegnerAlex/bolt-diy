@@ -328,6 +328,12 @@ export const ChatImpl = memo(
            * the store. Returning undefined keeps the default body construction.
            */
           prepareSendMessagesRequest: async ({ body, messages, id, trigger, messageId }) => {
+            /*
+             * The barrier is here instead of sendChatMessage: the optimistic
+             * message is already rendered while the pending file deltas sync.
+             */
+            await flushSessionSync();
+
             const sessionToken = getChatSessionToken();
             const baseBody = { ...body, id, trigger, messageId };
 
@@ -448,18 +454,13 @@ export const ChatImpl = memo(
     });
 
     /*
-     * Session sync barrier (CHANGE_PLAN layer 2): every user-initiated send
-     * first flushes the pending file deltas, so the server builds the model
-     * context from fresh state. Auto-continuations keep their tool results in
-     * the request itself and catch up on the next barrier. Best-effort: a sync
-     * failure must not block the legacy chat path.
+     * The session sync barrier lives inside `prepareSendMessagesRequest`: the
+     * user's message appears in the chat instantly (useChat adds it before the
+     * request), while the network POST waits for the pending file deltas to
+     * reach the server. Best-effort — a sync failure never blocks the message.
      */
     const sendChatMessage = useCallback(
-      async (...args: Parameters<typeof sendMessageRaw>) => {
-        await flushSessionSync();
-
-        return sendMessageRaw(...args);
-      },
+      async (...args: Parameters<typeof sendMessageRaw>) => sendMessageRaw(...args),
       [sendMessageRaw],
     );
 
