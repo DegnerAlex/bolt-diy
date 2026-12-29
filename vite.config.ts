@@ -255,7 +255,18 @@ export default defineConfig((config) => {
        * package is CommonJS and exposes no named `Buffer` export.
        */
       browserPolyfills(),
-      config.mode !== 'test' && cloudflare({ viteEnvironment: { name: 'ssr' } }),
+      config.mode !== 'test' &&
+      cloudflare({
+        viteEnvironment: { name: 'ssr' },
+
+        /*
+         * The session store (SESSION_DB D1 binding) must live inside the
+         * deployment container: pin miniflare's persistence directory instead
+         * of the default `.wrangler/state`, so the SQLite files survive in a
+         * known location that a compose volume can mount (SESSION_DB_DIR).
+         */
+        persistState: { path: process.env.SESSION_DB_DIR || '.data/cloudflare-state' },
+      }),
       config.mode !== 'test' && reactRouter(),
       UnoCSS(),
       chrome129IssuePlugin(),

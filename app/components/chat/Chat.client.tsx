@@ -6,7 +6,6 @@ import Cookies from 'js-cookie';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
-import { path } from '~/utils/path';
 import { BaseChat } from './BaseChat';
 import { loadTranscript } from './load-transcript';
 import { createMessageParts, decodeDataUrl, filesToFileParts } from './message-attachments';
@@ -25,6 +24,7 @@ import { description, useChatHistory } from '~/lib/persistence';
 import { createMessage, getMessageParts, getMessageText, getToolName } from '~/lib/persistence/messageMigration';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { PluginManifest } from '~/lib/plugins/schema';
+import { flushSessionSync, getChatSessionToken, initChatSessionSync, startChatSessionSync } from '~/lib/session/sync';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
@@ -43,7 +43,13 @@ import { debounce } from '~/utils/debounce';
 import { cubicEasingFn } from '~/utils/easings';
 import { filesToArtifacts } from '~/utils/fileUtils';
 import { createScopedLogger, renderLogger } from '~/utils/logger';
-import { createCommandsMessage, detectProjectCommands, escapeBoltTags, type ProjectCommands } from '~/utils/projectCommands';
+import { path } from '~/utils/path';
+import {
+  createCommandsMessage,
+  detectProjectCommands,
+  escapeBoltTags,
+  type ProjectCommands,
+} from '~/utils/projectCommands';
 import { createSampler } from '~/utils/sampler';
 import { getTemplates, selectStarterTemplate } from '~/utils/selectStarterTemplate';
 
@@ -313,6 +319,32 @@ export const ChatImpl = memo(
               ),
             };
           },
+
+          /*
+           * Session branch (CHANGE_PLAN layer 2): when the chat has a server
+           * session, the request carries a short recent history and the session
+           * token, and no project files — the server builds the context from
+           * the store. Returning undefined keeps the default body construction.
+           */
+          prepareSendMessagesRequest: async ({ body, messages, id, trigger, messageId }) => {
+            const sessionToken = getChatSessionToken();
+            const baseBody = { ...body, id, trigger, messageId };
+
+            if (!sessionToken) {
+              return { body: { ...baseBody, messages } };
+            }
+
+            const RECENT_MESSAGE_LIMIT = 12;
+
+            return {
+              body: {
+                ...baseBody,
+                sessionToken,
+                messages: messages.slice(-RECENT_MESSAGE_LIMIT),
+                files: undefined,
+              },
+            };
+          },
         }),
     );
 
@@ -320,7 +352,7 @@ export const ChatImpl = memo(
       messages,
       status,
       stop,
-      sendMessage: sendChatMessage,
+      sendMessage: sendMessageRaw,
       setMessages,
       error,
       addToolOutput,
@@ -413,6 +445,35 @@ export const ChatImpl = memo(
        */
       messages: initialMessages,
     });
+
+    /*
+     * Session sync barrier (CHANGE_PLAN layer 2): every user-initiated send
+     * first flushes the pending file deltas, so the server builds the model
+     * context from fresh state. Auto-continuations keep their tool results in
+     * the request itself and catch up on the next barrier. Best-effort: a sync
+     * failure must not block the legacy chat path.
+     */
+    const sendChatMessage = useCallback(
+      async (...args: Parameters<typeof sendMessageRaw>) => {
+        await flushSessionSync();
+
+        return sendMessageRaw(...args);
+      },
+      [sendMessageRaw],
+    );
+
+    // Watcher wiring and the per-chat session arm are idempotent.
+    useEffect(() => {
+      startChatSessionSync();
+    }, []);
+
+    useEffect(() => {
+      const id = chatId.get();
+
+      if (chatChanged && id) {
+        void initChatSessionSync(id);
+      }
+    }, [chatChanged, initialMessages]);
 
     const isLoading = status === 'submitted' || status === 'streaming';
     const messagesRef = useRef(messages);
@@ -935,6 +996,7 @@ export const ChatImpl = memo(
 
         for (const imageData of imageDataList) {
           counter += 1;
+
           const { bytes, extension } = decodeDataUrl(imageData);
 
           await workbenchStore.createFile(
@@ -1007,12 +1069,14 @@ export const ChatImpl = memo(
      */
     useEffect(() => {
       const handlePullComplete = async (event: Event) => {
-        const { repoUrl, workdir, files } = (event as CustomEvent<{
-          repoUrl: string;
-          branch?: string;
-          workdir: string;
-          files: Array<{ path: string; content: string; binary: boolean }>;
-        }>).detail;
+        const { repoUrl, workdir, files } = (
+          event as CustomEvent<{
+            repoUrl: string;
+            branch?: string;
+            workdir: string;
+            files: Array<{ path: string; content: string; binary: boolean }>;
+          }>
+        ).detail;
 
         if (!files?.length) {
           return;
@@ -1040,8 +1104,11 @@ ${file.binary ? file.content : escapeBoltTags(file.content)}
         }) as unknown as UIMessage;
 
         const commands = await detectProjectCommands(
-          fileContents.filter((file) => !file.binary).map(({ path: filePath, content }) => ({ path: filePath, content })),
+          fileContents
+            .filter((file) => !file.binary)
+            .map(({ path: filePath, content }) => ({ path: filePath, content })),
         );
+
         const setupMessage = createCommandsMessage(commands);
 
         setMessages((current) => [...current, filesMessage, ...(setupMessage ? [setupMessage] : [])]);

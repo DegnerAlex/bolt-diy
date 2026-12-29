@@ -2,6 +2,7 @@ import type { UIMessage } from 'ai';
 import { migrateLegacyMessages } from './messageMigration';
 import type { Snapshot } from './types'; // Import Snapshot type
 import type { ChatHistoryItem } from './useChatHistory';
+import { generateChatToken } from '~/lib/session/tokens';
 import { createScopedLogger } from '~/utils/logger';
 
 export interface IChatMetadata {
@@ -218,7 +219,6 @@ export async function createChatWithNextId(
     const store = transaction.objectStore('chats');
 
     let created: { id: string; urlId?: string } | undefined;
-    let highestId = 0n;
 
     // Primary keys and public URL IDs share the same route namespace.
     const usedRouteIds = new Set<string>();
@@ -232,13 +232,18 @@ export async function createChatWithNextId(
         return;
       }
 
-      let nextId = highestId + 1n;
+      /*
+       * New chats get a random unguessable id (CHANGE_PLAN layer 2): the id
+       * doubles as the session token, so enumerating server-side sessions is
+       * impossible without user accounts. The scan above still collects the
+       * existing ids to avoid collisions with legacy numeric routes.
+       */
+      let id = generateChatToken();
 
-      while (usedRouteIds.has(String(nextId))) {
-        nextId++;
+      while (usedRouteIds.has(id)) {
+        id = generateChatToken();
       }
 
-      const id = String(nextId);
       const baseUrlId = urlId || id;
 
       let finalUrlId: string | undefined;
@@ -273,14 +278,6 @@ export async function createChatWithNextId(
       if (cursor) {
         if (typeof cursor.key === 'string') {
           usedRouteIds.add(cursor.key);
-
-          if (/^[0-9]+$/.test(cursor.key)) {
-            const numericId = BigInt(cursor.key);
-
-            if (numericId > highestId) {
-              highestId = numericId;
-            }
-          }
         }
 
         cursor.continue();

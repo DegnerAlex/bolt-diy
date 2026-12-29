@@ -26,6 +26,7 @@ import {
 } from './db';
 import { getMessageAnnotations, getMessageText, hasMessageFlag } from './messageMigration';
 import type { Snapshot } from './types';
+import { initChatSessionSync, seedChatSession } from '~/lib/session/sync';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -676,6 +677,19 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           } catch (error) {
             console.error('Failed to save the imported project snapshot:', error);
             toast.error('Failed to save the imported project files.');
+          }
+
+          /*
+           * Seed the server session with the imported project (CHANGE_PLAN
+           * phase 4): the chat then works with a short history and no file
+           * contents in the request body. Best-effort — the chat works via the
+           * legacy path when the session store is off.
+           */
+          try {
+            await initChatSessionSync(newId);
+            await seedChatSession(snapshotFiles);
+          } catch (error) {
+            console.error('Failed to seed the imported project session:', error);
           }
         }
 
