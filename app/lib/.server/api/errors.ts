@@ -244,6 +244,20 @@ export function toSafeStreamErrorMessage(error: unknown): string {
     return 'Custom error: Invalid model selected. Please check that the model name is correct and available.';
   }
 
+  /*
+   * Gateways phrase model availability differently ("Model X isn't included
+   * in <gateway>", "model is not enabled for your key", …). HTTP 401/403 are
+   * mapped to the credential message regardless of wording — providers disagree
+   * on phrasing, but those statuses always mean the key.
+   */
+  if (providerMessage.includes('model') && providerMessage.includes("isn't included")) {
+    return 'Custom error: Invalid model selected. Please check that the model name is correct and available.';
+  }
+
+  if (statusCode === 401 || statusCode === 403) {
+    return 'Custom error: Invalid or missing API key. Please check your API key configuration.';
+  }
+
   if (normalizedMessage.includes('prompt not found') || normalizedMessage.includes('prompt now found')) {
     return 'Custom error: The selected prompt template could not be loaded. Check Settings → Features → Prompt Library, then retry.';
   }
