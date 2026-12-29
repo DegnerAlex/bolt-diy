@@ -293,6 +293,12 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
      */
     await fetchTransport.putManifest(session.chatToken, entries);
 
+    /*
+     * The manifest batches bumped the server revision; refresh before queueing
+     * the contents so the first content batch does not pay a resync round.
+     */
+    await sync.enableSession(session.chatToken);
+
     for (const entry of entries) {
       const file = files[entry.path];
 
@@ -305,9 +311,6 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
     }
 
     const synced = await sync.flush({ maxAttempts: 2 });
-
-    // Refresh the armed state so the next flush starts from the seeded revision.
-    await sync.enableSession(session.chatToken);
 
     return synced;
   } catch {
@@ -337,8 +340,6 @@ export async function flushSessionSync(): Promise<boolean> {
   const startedAt = Date.now();
   const OVERALL_BUDGET_MS = CHAT_BARRIER_MS * 2;
 
-  let ok = true;
-
   for (;;) {
     if (dirtyPaths.size > 0) {
       const delta = drainDirty();
@@ -353,13 +354,13 @@ export async function flushSessionSync(): Promise<boolean> {
     }
 
     if (sync.pendingCount === 0) {
-      return ok;
+      return true;
     }
 
     if (flushing) {
-      ok = (await flushing) && ok;
+      const drained = await flushing;
 
-      if (!sync.state) {
+      if (!drained || !sync.state) {
         return false;
       }
 
@@ -376,9 +377,7 @@ export async function flushSessionSync(): Promise<boolean> {
       flushing = undefined;
     });
 
-    ok = (await inFlight) && ok;
-
-    if (!ok) {
+    if (!(await inFlight)) {
       return false;
     }
   }

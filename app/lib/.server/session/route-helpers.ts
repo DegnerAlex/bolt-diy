@@ -1,5 +1,4 @@
 import { isSessionStoreEnabled } from './store';
-import { isValidChatToken } from '~/lib/session/tokens';
 
 /*
  * Shared route plumbing for /api/sessions/*: the SESSION_STORE gate and the
@@ -17,13 +16,17 @@ export function sessionRouteGate(env: SessionEnv): Response | undefined {
     return new Response('Session store is disabled', { status: 503 });
   }
 
+  /*
+   * A deployment that sets SESSION_STORE=on without the D1 binding would
+   * otherwise answer every session request with an opaque 500.
+   */
+  if (env && !env.SESSION_DB) {
+    return new Response('The SESSION_DB binding is not configured', { status: 503 });
+  }
+
   return undefined;
 }
 
 export function invalidTokenResponse(): Response {
   return Response.json({ error: true, message: 'Invalid chat token', statusCode: 400 }, { status: 400 });
-}
-
-export function validChatToken(token: unknown): token is string {
-  return isValidChatToken(token);
 }

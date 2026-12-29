@@ -123,13 +123,6 @@ export class SessionSync {
     return this.#session;
   }
 
-  /** Detaches from the current session (chat switch). */
-  disable(): void {
-    this.#session = undefined;
-    this.#pendingUpserts.clear();
-    this.#pendingDeletes.clear();
-  }
-
   queueUpsert(upsert: FileUpsert): void {
     if (!this.#session) {
       return;
@@ -150,9 +143,7 @@ export class SessionSync {
 
   get pendingCount(): number {
     return this.#pendingUpserts.size + this.#pendingDeletes.size;
-  }
-
-  /**
+  } /**
    * Drains pending mutations. Returns true when everything reached the server
    * within the budget; failed or unsent items stay pending for the next flush.
    * Aborts as soon as the armed session switches to another chat — queued
