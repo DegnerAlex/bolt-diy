@@ -97,7 +97,9 @@ export class SessionSync {
 
   /**
    * Creates the session and arms the queue. Safe to call on every chat switch:
-   * an existing session keeps its revision.
+   * an existing session keeps its revision — and its pending mutations. A
+   * *different* chat token resets them: queued mutations belong to one chat's
+   * project and must never leak into another chat's session.
    */
   async enableSession(chatToken: string): Promise<SessionSyncState | undefined> {
     const result = await this.#deps.transport.init(chatToken);
@@ -110,6 +112,12 @@ export class SessionSync {
     }
 
     this.#unavailable = false;
+
+    if (this.#session?.chatToken !== chatToken) {
+      this.#pendingUpserts.clear();
+      this.#pendingDeletes.clear();
+    }
+
     this.#session = { chatToken, revision: result };
 
     return this.#session;
@@ -147,16 +155,21 @@ export class SessionSync {
   /**
    * Drains pending mutations. Returns true when everything reached the server
    * within the budget; failed or unsent items stay pending for the next flush.
+   * Aborts as soon as the armed session switches to another chat — queued
+   * mutations belong to the chat they were created in.
    */
   async flush(options: FlushOptions = {}): Promise<boolean> {
-    if (!this.#session) {
+    const session = this.#session;
+
+    if (!session) {
       return false;
     }
 
     const startedAt = Date.now();
     const maxAttempts = options.maxAttempts ?? 2;
+    const stillCurrent = () => this.#session?.chatToken === session.chatToken;
 
-    while (this.#session) {
+    while (stillCurrent()) {
       if (options.maxMs !== undefined && Date.now() - startedAt > options.maxMs) {
         return false;
       }
@@ -168,12 +181,12 @@ export class SessionSync {
          * Nothing left that fits a batch: the remainder (if any) is oversized
          * files that must go through the point upload.
          */
-        return this.#pointUploadPending(startedAt, options);
+        return this.#pointUploadPending(session.chatToken, startedAt, options);
       }
 
       const synced = await this.#sendBatch(batch, maxAttempts);
 
-      if (!synced) {
+      if (!synced || !stillCurrent()) {
         return false;
       }
     }
@@ -181,10 +194,14 @@ export class SessionSync {
     return false;
   }
 
-  async #pointUploadPending(startedAt: number, options: FlushOptions): Promise<boolean> {
+  async #pointUploadPending(chatToken: string, startedAt: number, options: FlushOptions): Promise<boolean> {
     const maxAttempts = options.maxAttempts ?? 2;
 
     for (;;) {
+      if (!this.#session || this.#session.chatToken !== chatToken) {
+        return false; // the chat switched mid-flush
+      }
+
       if (this.#pendingUpserts.size === 0) {
         return this.#pendingDeletes.size === 0;
       }
@@ -223,6 +240,10 @@ export class SessionSync {
         return false;
       }
 
+      if (this.#session?.chatToken !== chatToken) {
+        return false;
+      }
+
       this.#pendingUpserts.delete(oversize.path);
     }
   }
@@ -242,11 +263,11 @@ export class SessionSync {
        * attempt; leave them pending for the point upload in `flush` instead of
        * poisoning the batch with an item that can never be accepted.
        */
-      if (upsertByteSize(upsert) > MAX_SYNC_FILE_BYTES) {
+      const size = upsertByteSize(upsert);
+
+      if (size > MAX_SYNC_FILE_BYTES) {
         continue;
       }
-
-      const size = upsertByteSize(upsert);
 
       if (upserted.length > 0 && batchBytes + size > MAX_BATCH_BYTES) {
         break;
@@ -347,6 +368,11 @@ export class SessionSync {
     }
 
     const manifest = await this.#deps.transport.getManifest(session.chatToken);
+
+    if (this.#session?.chatToken !== session.chatToken) {
+      return; // the chat switched while the manifest was in flight
+    }
+
     this.#session = { ...session, revision: manifest.revision };
 
     const local = await this.#deps.buildLocalManifest();

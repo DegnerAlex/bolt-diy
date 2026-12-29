@@ -14,7 +14,7 @@ import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
  * stays raw bytes in both directions instead of base64 in JSON (+33%).
  *
  * GET returns the stored bytes; a manifest-only row (hash known, content not
- * stored) answers 409 so the client knows it must upload the content.
+ * stored) answers 404 so the client knows it must upload the content.
  */
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;

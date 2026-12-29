@@ -78,7 +78,6 @@ async function resolveChatSession(
     }
 
     const files: FileMap = {};
-    const contents = await store.getFilesWithContent(token);
 
     /*
      * The prompt cannot inline everything the session holds: binary files
@@ -86,14 +85,15 @@ async function resolveChatSession(
      * must fit the model's context window — a 20 MB session otherwise fails
      * the provider call with context_length_exceeded. Small text files get
      * priority; everything else stays reachable through the project tools.
+     * The SQL-side filter keeps base64 blobs out of the runtime entirely.
      */
     const MAX_CONTEXT_FILE_BYTES = 200_000;
     const MAX_CONTEXT_TOTAL_CHARS = 1_000_000;
 
+    const contents = await store.getFilesWithContent(token, MAX_CONTEXT_FILE_BYTES);
+
     const textFiles = [...contents.values()]
-      .filter((upsert) => !upsert.isBinary)
       .map((upsert) => ({ upsert, bytes: Buffer.byteLength(upsert.content, 'utf8') }))
-      .filter((item) => item.bytes <= MAX_CONTEXT_FILE_BYTES)
       .sort((a, b) => a.bytes - b.bytes);
 
     let totalChars = 0;

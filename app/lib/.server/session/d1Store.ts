@@ -257,18 +257,20 @@ class D1SessionStore implements SessionStore {
   }
 
   /**
-   * Full file contents for the session in a single query — the chat-route
-   * context builder needs every stored file, so a manifest-plus-N-getFile
-   * pattern would mean one D1 round trip per file.
+   * File contents for the session in a single query — the chat-route context
+   * builder needs the text files, so a manifest-plus-N-getFile pattern would
+   * mean one D1 round trip per file. Binary and oversized rows are filtered in
+   * SQL: they are never inlined into the prompt, and pulling megabytes of
+   * base64 into the runtime only to drop them wastes memory and egress.
    */
-  async getFilesWithContent(chatToken: string): Promise<Map<string, FileUpsert>> {
+  async getFilesWithContent(chatToken: string, maxBytes: number): Promise<Map<string, FileUpsert>> {
     await this.#ensureSchema();
 
     const rows = await this.#db
       .prepare(
-        'SELECT path, hash, size, is_binary, content FROM session_files WHERE chat_token = ? AND content IS NOT NULL',
+        'SELECT path, hash, size, is_binary, content FROM session_files WHERE chat_token = ? AND content IS NOT NULL AND is_binary = 0 AND size <= ?',
       )
-      .bind(chatToken)
+      .bind(chatToken, maxBytes)
       .all<{ path: string; hash: string; size: number; is_binary: number; content: Uint8Array | null }>();
 
     const files = new Map<string, FileUpsert>();
