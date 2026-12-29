@@ -126,7 +126,7 @@
   - бэкап = копия одного файла БД;
   - `better-sqlite3` — нативный модуль: собранный бинарник должен попасть в Docker-образ
     (сборка в этапе `RUN` образа, не в volume-mount на хосте).
-- `app/lib/.server/session/paths.ts` — резолвер/валидация `chatToken`
+- `app/lib/session/tokens.ts` (клиент-безопасный, чистый) — резолвер/валидация `chatToken`
   (`^[a-z0-9]{32,128}$`); SQL-инъекции исключены prepared statements, path traversal не
   применим (нет каталогов на диске).
 - `app/routes/api.sessions*.ts` — ручки протокола (§4) с `withSecurity`.
@@ -170,7 +170,8 @@
 
 - [x] `store.ts`: интерфейс + `d1Store.ts` + тесты (rev-инкременты, идемпотентный мерж,
       манифест без BLOB'ов, resync-путь, бинарники, TTL-поля).
-- [x] `paths.ts`: валидация токена; prepared statements во всех запросах.
+- [x] `tokens.ts` (в `app/lib/session/` — нейтральный модуль: клиентские сборки не могут
+      импортировать `.server`): валидация токена; prepared statements во всех запросах.
 - [x] Ручки `init`/`manifest`/`sync`/`files` с `withSecurity`; e2e-тест на curl-сценарий.
 - [ ] Cookie-сессия: выдача/чтение токена; чеклист безопасности (перебор токенов).
 

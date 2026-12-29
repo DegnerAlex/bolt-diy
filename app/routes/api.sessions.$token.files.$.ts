@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { hashBytes } from '~/lib/.server/session/d1Store';
-import { isValidChatToken, isValidSessionPath } from '~/lib/.server/session/paths';
+import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
 import { getSessionStore, isSessionStoreEnabled } from '~/lib/.server/session/store';
 import { withSecurity } from '~/lib/security';
 

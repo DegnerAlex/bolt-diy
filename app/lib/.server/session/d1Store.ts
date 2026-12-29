@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isValidChatToken, isValidSessionPath } from './paths';
+import { isValidChatToken, isValidSessionPath } from '~/lib/session/tokens';
 import type { ApplyOutcome, FileDelta, FileUpsert, ManifestEntry, SessionSnapshot, SessionStore } from './store';
 
 /*

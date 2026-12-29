@@ -1,6 +1,6 @@
 import { buildLocalManifest, diffManifests } from './manifest';
 import { SessionSync } from './syncQueue';
-import { generateChatToken, isValidChatToken } from '~/lib/.server/session/paths';
+import { generateChatToken, isValidChatToken } from '~/lib/session/tokens';
 import type { FileDelta, FileUpsert, ManifestEntry } from '~/lib/.server/session/store';
 import type { FileMap } from '~/lib/stores/files';
 import { workbenchStore } from '~/lib/stores/workbench';

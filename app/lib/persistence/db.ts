@@ -2,7 +2,7 @@ import type { UIMessage } from 'ai';
 import { migrateLegacyMessages } from './messageMigration';
 import type { Snapshot } from './types'; // Import Snapshot type
 import type { ChatHistoryItem } from './useChatHistory';
-import { generateChatToken } from '~/lib/.server/session/paths';
+import { generateChatToken } from '~/lib/session/tokens';
 import { createScopedLogger } from '~/utils/logger';
 
 export interface IChatMetadata {

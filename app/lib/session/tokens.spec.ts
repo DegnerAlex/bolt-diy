@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateChatToken, isValidChatToken, isValidSessionPath } from './paths';
+import { generateChatToken, isValidChatToken, isValidSessionPath } from './tokens';
 
 describe('session paths', () => {
   it('accepts base58 tokens of 32–128 characters', () => {

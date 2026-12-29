@@ -2,7 +2,7 @@ import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { toApiErrorResponse } from '~/lib/.server/api/errors';
 import { readJsonBody } from '~/lib/.server/api/read-body';
-import { isValidChatToken } from '~/lib/.server/session/paths';
+import { isValidChatToken } from '~/lib/session/tokens';
 import { getSessionStore, isSessionStoreEnabled } from '~/lib/.server/session/store';
 import { withSecurity } from '~/lib/security';
 

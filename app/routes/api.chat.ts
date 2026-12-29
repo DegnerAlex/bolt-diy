@@ -22,7 +22,7 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage, parseOpenAILikePrices } from '~/lib/.server/llm/utils';
-import { isValidChatToken } from '~/lib/.server/session/paths';
+import { isValidChatToken } from '~/lib/session/tokens';
 import { getSessionStore, isSessionStoreEnabled } from '~/lib/.server/session/store';
 import { appendSessionSummary } from '~/lib/.server/session/summary';
 import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
