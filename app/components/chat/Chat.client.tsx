@@ -15,6 +15,7 @@ import { Menu } from '~/components/sidebar/Menu.client';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
+import { compactToolHistory } from '~/lib/chat/historyCompaction';
 import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
@@ -340,7 +341,7 @@ export const ChatImpl = memo(
               body: {
                 ...baseBody,
                 sessionToken,
-                messages: messages.slice(-RECENT_MESSAGE_LIMIT),
+                messages: compactToolHistory(messages.slice(-RECENT_MESSAGE_LIMIT)),
                 files: undefined,
               },
             };
