@@ -1,5 +1,5 @@
-import type { LanguageModel } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
+import type { LanguageModel } from 'ai';
 import { getCatalogModels } from '~/lib/.server/llm/models-catalog';
 import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
@@ -33,7 +33,15 @@ export default class OpenCodeGoProvider extends BaseProvider {
     settings?: IProviderSetting,
     serverEnv: Record<string, string> = {},
   ) {
-    return apiKeys?.[this.name] || serverEnv.OPENCODE_API_KEY || process?.env?.OPENCODE_API_KEY;
+    const raw = apiKeys?.[this.name] || serverEnv.OPENCODE_API_KEY || process?.env?.OPENCODE_API_KEY;
+
+    /*
+     * Deployment dashboards routinely carry wrapping quotes or stray spaces
+     * (copied from .env examples). The gateway reads the Authorization header
+     * verbatim, so `Bearer "sk-…"` fails as an invalid credential even with a
+     * valid key value.
+     */
+    return raw?.replace(/^["']+|["']+$/g, '').trim();
   }
 
   async getDynamicModels(

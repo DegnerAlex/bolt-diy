@@ -32,13 +32,18 @@ export default class DigitalOceanProvider extends BaseProvider {
     settings?: IProviderSetting,
     serverEnv: Record<string, string> = {},
   ) {
-    return (
+    const raw =
       apiKeys?.[this.name] ||
       serverEnv.DIGITALOCEAN_API_KEY ||
       serverEnv.DIGITALOCEAN_ACCESS_TOKEN ||
       process?.env?.DIGITALOCEAN_API_KEY ||
-      process?.env?.DIGITALOCEAN_ACCESS_TOKEN
-    );
+      process?.env?.DIGITALOCEAN_ACCESS_TOKEN;
+
+    /*
+     * Same quoting pitfall as the OpenCode resolver — deployment env values
+     * often carry wrapping quotes or spaces that break the auth header.
+     */
+    return raw?.replace(/^["']+|["']+$/g, '').trim();
   }
 
   async getDynamicModels(
