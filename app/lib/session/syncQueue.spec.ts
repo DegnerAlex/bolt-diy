@@ -98,7 +98,7 @@ describe('SessionSync', () => {
     }
 
     expect(await sync.flush()).toBe(true);
-    expect(transport.sync).toHaveBeenCalledTimes(3);
+    expect(transport.sync).toHaveBeenCalledTimes(9);
     expect(sync.pendingCount).toBe(0);
   });
 
@@ -122,7 +122,7 @@ describe('SessionSync', () => {
     );
 
     expect(calls.length).toBeGreaterThan(1);
-    expect(batchBytes.every((bytes) => bytes <= 6 * 1024 * 1024)).toBe(true);
+    expect(batchBytes.every((bytes) => bytes <= 2 * 1024 * 1024)).toBe(true);
     expect(sync.pendingCount).toBe(0);
   });
 

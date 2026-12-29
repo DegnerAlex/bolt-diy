@@ -41,16 +41,18 @@ export interface SyncDeps {
 }
 
 /** Server batch limits (`api.sessions.$token.sync.ts`). */
-const MAX_BATCH_UPSERTS = 200;
-const MAX_BATCH_DELETES = 200;
-
 /**
- * Sync batches are JSON bodies; the server reads them under a 16 MB budget
- * and deployment ingress layers may cap lower. Bound batch bodies by bytes so
- * a burst of large files streams as several requests instead of one oversized
- * one that would 413 and retry forever.
+ * Sync batches are JSON bodies that the server parses and binds into a D1
+ * batch inside a workerd isolate with a tight memory ceiling — deployment
+ * instances are small, and an oversized batch was observed to kill the
+ * upstream connection mid-request (DO: upstream_reset_before_response_started)
+ * and loop forever, because the failed batch stays pending. Bound batch
+ * bodies well under any plausible memory ceiling; a burst streams as several
+ * cheap requests instead.
  */
-const MAX_BATCH_BYTES = 6 * 1024 * 1024;
+const MAX_BATCH_BYTES = 2 * 1024 * 1024;
+const MAX_BATCH_UPSERTS = 50;
+const MAX_BATCH_DELETES = 100;
 
 /** Files above the sync route's per-file cap go through the point upload. */
 const MAX_SYNC_FILE_BYTES = 2 * 1024 * 1024;

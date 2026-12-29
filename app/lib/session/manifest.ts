@@ -5,7 +5,15 @@ import type { FileMap } from '~/lib/stores/files';
  * Client-side manifest helpers for the session sync (CHANGE_PLAN layer 2):
  * hashes must match the server's (`sha1` of raw content bytes), so the
  * reconciliation can compare entries without transferring contents.
+ *
+ * The context budget mirrors the server's prompt builder
+ * (`resolveChatSession`): only small text files are ever useful inlined, so
+ * seeding uploads contents just for those and leaves the rest as manifest-only
+ * rows — the server keeps context, not a repository backup.
  */
+
+export const CONTEXT_FILE_LIMIT_BYTES = 200_000;
+export const CONTEXT_TOTAL_LIMIT_CHARS = 1_000_000;
 
 const encoder = new TextEncoder();
 
@@ -40,6 +48,38 @@ export async function buildLocalManifest(files: FileMap): Promise<ManifestEntry[
       isBinary: entry.isBinary,
     })),
   );
+}
+
+/**
+ * Picks the file contents worth uploading to the session: text files small
+ * enough to ever be inlined into a prompt, under the shared total budget,
+ * smallest first (the same selection rule the server's prompt builder applies
+ * to the stored contents). Everything else stays a manifest-only row.
+ */
+export function selectContextUploads(files: FileMap): Record<string, { type: 'file'; content: string; isBinary: false }> {
+  const candidates = Object.entries(files)
+    .filter(
+      (entry): entry is [string, { type: 'file'; content: string; isBinary: false }] =>
+        entry[1]?.type === 'file' && !entry[1].isBinary && entry[1].content.length > 0,
+    )
+    .map(([path, entry]) => ({ path, entry, bytes: encoder.encode(entry.content).byteLength }))
+    .filter((item) => item.bytes <= CONTEXT_FILE_LIMIT_BYTES)
+    .sort((a, b) => a.bytes - b.bytes);
+
+  const selected: Record<string, { type: 'file'; content: string; isBinary: false }> = {};
+
+  let totalChars = 0;
+
+  for (const item of candidates) {
+    if (totalChars + item.bytes > CONTEXT_TOTAL_LIMIT_CHARS) {
+      continue;
+    }
+
+    selected[item.path] = { type: 'file', content: item.entry.content, isBinary: false };
+    totalChars += item.bytes;
+  }
+
+  return selected;
 }
 
 export interface ManifestDiff {

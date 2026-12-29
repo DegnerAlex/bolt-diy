@@ -33,6 +33,7 @@ import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapter
 import { getProjectToolNames, projectToolDefinitions } from '~/lib/runtime/projectMcp.shared';
 import { withSecurity } from '~/lib/security';
 import { MCPService } from '~/lib/services/mcpService';
+import { CONTEXT_FILE_LIMIT_BYTES, CONTEXT_TOTAL_LIMIT_CHARS } from '~/lib/session/manifest';
 import { isValidChatToken } from '~/lib/session/tokens';
 import type { ContextAnnotation, ProgressAnnotation, ToolCallAnnotation } from '~/types/context';
 import type { IProviderSetting } from '~/types/model';
@@ -85,12 +86,11 @@ async function resolveChatSession(
      * must fit the model's context window — a 20 MB session otherwise fails
      * the provider call with context_length_exceeded. Small text files get
      * priority; everything else stays reachable through the project tools.
-     * The SQL-side filter keeps base64 blobs out of the runtime entirely.
+     * The SQL-side filter keeps base64 blobs out of the runtime entirely. The
+     * budget mirrors the client's seed selection (`session/manifest.ts`) —
+     * seeded sessions already carry exactly these contents.
      */
-    const MAX_CONTEXT_FILE_BYTES = 200_000;
-    const MAX_CONTEXT_TOTAL_CHARS = 1_000_000;
-
-    const contents = await store.getFilesWithContent(token, MAX_CONTEXT_FILE_BYTES);
+    const contents = await store.getFilesWithContent(token, CONTEXT_FILE_LIMIT_BYTES);
 
     const textFiles = [...contents.values()]
       .map((upsert) => ({ upsert, bytes: Buffer.byteLength(upsert.content, 'utf8') }))
@@ -101,7 +101,7 @@ async function resolveChatSession(
     let skipped = 0;
 
     for (const item of textFiles) {
-      if (totalChars + item.bytes > MAX_CONTEXT_TOTAL_CHARS) {
+      if (totalChars + item.bytes > CONTEXT_TOTAL_LIMIT_CHARS) {
         skipped += 1;
 
         continue;

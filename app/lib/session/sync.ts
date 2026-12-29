@@ -1,4 +1,4 @@
-import { buildLocalManifest } from './manifest';
+import { buildLocalManifest, selectContextUploads } from './manifest';
 import { SessionSync } from './syncQueue';
 import type { FileDelta, FileUpsert, ManifestEntry } from '~/lib/.server/session/store';
 import { generateChatToken, isValidChatToken } from '~/lib/session/tokens';
@@ -286,10 +286,13 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
     }
 
     /*
-     * The manifest declares the whole project; the contents then flow through
-     * the regular sync queue — byte-bounded batches, point upload for files
-     * too large for a batch, and lost-session recovery are all inherited, so
-     * seeding needs no bespoke request handling.
+     * The manifest declares the whole project; contents flow through the
+     * regular sync queue, but only for the files the prompt builder can ever
+     * use (small text files under the shared budget). Everything else stays a
+     * manifest-only row — uploading megabytes of binaries and oversized files
+     * would block the chat for nothing, since the context builder filters
+     * them out anyway. Byte-bounded batches, point upload and lost-session
+     * recovery are all inherited from the queue.
      */
     await fetchTransport.putManifest(session.chatToken, entries);
 
@@ -299,15 +302,14 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
      */
     await sync.enableSession(session.chatToken);
 
-    for (const entry of entries) {
-      const file = files[entry.path];
+    const uploads = selectContextUploads(files);
 
-      if (file?.type !== 'file' || file.content.length === 0) {
-        sync.queueDelete(entry.path);
+    for (const [path, entry] of Object.entries(uploads)) {
+      if (entry.type !== 'file' || entry.content.length === 0) {
         continue;
       }
 
-      sync.queueUpsert({ path: entry.path, content: file.content, isBinary: file.isBinary });
+      sync.queueUpsert({ path, content: entry.content, isBinary: false });
     }
 
     const synced = await sync.flush({ maxAttempts: 2 });
