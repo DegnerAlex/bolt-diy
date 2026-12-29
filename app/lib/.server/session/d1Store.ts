@@ -94,6 +94,7 @@ class D1SessionStore implements SessionStore {
     }
 
     await this.#ensureSchema();
+    await this.#expireStaleSessions();
 
     const now = Date.now();
 
@@ -103,6 +104,30 @@ class D1SessionStore implements SessionStore {
       .run();
 
     return (await this.#revision(chatToken)) ?? 0;
+  }
+
+  /*
+   * TTL cleanup (CHANGE_PLAN phase 5): sessions idle for longer than a week
+   * are dropped; the FK cascade removes their files. Bounded per call so a
+   * burst of inits cannot spend the request on housekeeping.
+   */
+  async #expireStaleSessions(): Promise<void> {
+    const ttlMs = Number(process.env.SESSION_TTL_MS ?? 7 * 24 * 60 * 60 * 1000);
+
+    if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+      return;
+    }
+
+    try {
+      await this.#db
+        .prepare(
+          'DELETE FROM sessions WHERE chat_token IN (SELECT chat_token FROM sessions WHERE updated_at < ? LIMIT 20)',
+        )
+        .bind(Date.now() - ttlMs)
+        .run();
+    } catch {
+      // housekeeping is best-effort
+    }
   }
 
   async getRevision(chatToken: string): Promise<number | undefined> {

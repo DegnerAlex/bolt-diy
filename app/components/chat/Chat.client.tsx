@@ -24,7 +24,7 @@ import { description, useChatHistory } from '~/lib/persistence';
 import { createMessage, getMessageParts, getMessageText, getToolName } from '~/lib/persistence/messageMigration';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { PluginManifest } from '~/lib/plugins/schema';
-import { flushSessionSync, initChatSessionSync, startChatSessionSync } from '~/lib/session/sync';
+import { flushSessionSync, getChatSessionToken, initChatSessionSync, startChatSessionSync } from '~/lib/session/sync';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
@@ -317,6 +317,32 @@ export const ChatImpl = memo(
                 workbenchStore.files.get(),
                 settings.chatMode === 'build' && settings.agentMode,
               ),
+            };
+          },
+
+          /*
+           * Session branch (CHANGE_PLAN layer 2): when the chat has a server
+           * session, the request carries a short recent history and the session
+           * token, and no project files — the server builds the context from
+           * the store. Returning undefined keeps the default body construction.
+           */
+          prepareSendMessagesRequest: async ({ body, messages, id, trigger, messageId }) => {
+            const sessionToken = getChatSessionToken();
+            const baseBody = { ...body, id, trigger, messageId };
+
+            if (!sessionToken) {
+              return { body: { ...baseBody, messages } };
+            }
+
+            const RECENT_MESSAGE_LIMIT = 12;
+
+            return {
+              body: {
+                ...baseBody,
+                sessionToken,
+                messages: messages.slice(-RECENT_MESSAGE_LIMIT),
+                files: undefined,
+              },
             };
           },
         }),

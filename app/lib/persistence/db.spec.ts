@@ -75,7 +75,7 @@ it('exports selected records in selection order with their original message fiel
   }
 });
 
-it('keeps existing public URLs reachable and reserves both kinds of route IDs for new chats', async () => {
+it('keeps existing public URLs reachable and allocates random route ids for new chats', async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
 
   const db = (await openDatabase())!;
@@ -86,13 +86,26 @@ it('keeps existing public URLs reachable and reserves both kinds of route IDs fo
 
     expect((await getMessages(db, '2')).id).toBe('1');
     expect((await getMessagesById(db, '2')).id).toBe('2');
-    expect(await createChatWithNextId(db, [], '1')).toEqual({ id: '4', urlId: '1-2' });
-    expect(await createChatWithNextId(db, [], '4')).toEqual({ id: '5', urlId: '4-2' });
-    expect((await getMessages(db, '4')).id).toBe('4');
-    expect((await getMessages(db, '4-2')).id).toBe('5');
 
-    await setMessages(db, '9007199254740992', []);
-    expect(await createChatWithNextId(db, [])).toEqual({ id: '9007199254740993' });
+    /*
+     * New chats carry a random unguessable id (the session token); provided
+     * urlIds still get the collision-free -2 suffix.
+     */
+    const first = await createChatWithNextId(db, [], '1');
+
+    // The first chat's record id now occupies the route namespace too.
+    const second = await createChatWithNextId(db, [], first.id);
+
+    for (const { id } of [first, second]) {
+      expect(id).toMatch(/^[a-z0-9]{32,128}$/);
+      expect(['1', '2', '3', '4']).not.toContain(id);
+    }
+
+    expect(first.urlId).toBe('1-2');
+    expect(second.urlId).toBe(`${first.id}-2`);
+    expect((await getMessages(db, '1-2')).id).toBe(first.id);
+    expect((await getMessages(db, `${first.id}-2`)).id).toBe(second.id);
+    expect(first.id).not.toBe(second.id);
   } finally {
     db.close();
     vi.unstubAllGlobals();
@@ -131,9 +144,8 @@ it('allocates collision-free record IDs and URLs for concurrent imports (62fd5ad
             ),
           );
 
-          expect(new Set(newChats.map(({ id }) => id))).toEqual(
-            new Set(texts.map((_, index) => String(offset + index + 2))),
-          );
+          expect(new Set(newChats.map(({ id }) => id)).size).toBe(texts.length);
+          expect(newChats.every(({ id }) => /^[a-z0-9]{32,128}$/.test(id) && id !== String(offset + 1))).toBe(true);
           expect(new Set(newChats.map(({ urlId }) => urlId))).toEqual(
             new Set(texts.map((_, index) => `${slug}-${index + 2}`)),
           );

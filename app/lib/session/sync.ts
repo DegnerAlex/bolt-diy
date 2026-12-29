@@ -1,7 +1,8 @@
 import { buildLocalManifest, diffManifests } from './manifest';
 import { SessionSync } from './syncQueue';
-import { generateChatToken } from '~/lib/.server/session/paths';
+import { generateChatToken, isValidChatToken } from '~/lib/.server/session/paths';
 import type { FileDelta, FileUpsert, ManifestEntry } from '~/lib/.server/session/store';
+import type { FileMap } from '~/lib/stores/files';
 import { workbenchStore } from '~/lib/stores/workbench';
 
 /*
@@ -27,6 +28,15 @@ function readTokenMap(): Record<string, string> {
 }
 
 function tokenForChat(chatId: string): string {
+  /*
+   * New chats carry a random base58 id (CHANGE_PLAN phase 4) that is itself a
+   * valid session token — use it directly. Legacy numeric ids get a stable
+   * random token from localStorage.
+   */
+  if (isValidChatToken(chatId)) {
+    return chatId;
+  }
+
   const tokens = readTokenMap();
 
   tokens[chatId] ??= generateChatToken();
@@ -181,6 +191,100 @@ export async function initChatSessionSync(chatId: string): Promise<void> {
     await sync.enableSession(tokenForChat(chatId));
   } catch {
     // unreachable session does not break the legacy path
+  }
+}
+
+export function getChatSessionToken(): string | undefined {
+  return sync.state?.chatToken;
+}
+
+/**
+ * Seeds a freshly imported project into the chat session: manifest first, then
+ * content batches bounded by size. This is the fallback baseline path (the
+ * server-side clone is the primary one); it keeps the project out of the chat
+ * request body entirely.
+ */
+export async function seedChatSession(files: FileMap): Promise<boolean> {
+  const session = sync.state;
+
+  if (!session) {
+    return false;
+  }
+
+  try {
+    const entries = await buildLocalManifest(files);
+
+    if (entries.length === 0) {
+      return true;
+    }
+
+    const manifestResponse = await fetch(`/api/sessions/${session.chatToken}/manifest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entries }),
+    });
+
+    if (!manifestResponse.ok) {
+      return false;
+    }
+
+    let revision = ((await manifestResponse.json()) as { revision: number }).revision;
+
+    const MAX_BATCH_FILES = 200;
+    const MAX_BATCH_BYTES = 8 * 1024 * 1024;
+
+    let batch: FileUpsert[] = [];
+    let batchBytes = 0;
+
+    const flushBatch = async (): Promise<boolean> => {
+      if (batch.length === 0) {
+        return true;
+      }
+
+      const response = await fetch(`/api/sessions/${session.chatToken}/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseRevision: revision, upserted: batch, deleted: [] }),
+      });
+
+      if (!response.ok) {
+        return false;
+      }
+
+      revision = ((await response.json()) as { revision: number }).revision;
+      batch = [];
+      batchBytes = 0;
+
+      return true;
+    };
+
+    for (const entry of entries) {
+      const file = files[entry.path];
+
+      if (file?.type !== 'file') {
+        continue;
+      }
+
+      batch.push({ path: entry.path, content: file.content, isBinary: file.isBinary });
+      batchBytes += entry.size;
+
+      if (batch.length >= MAX_BATCH_FILES || batchBytes >= MAX_BATCH_BYTES) {
+        if (!(await flushBatch())) {
+          return false;
+        }
+      }
+    }
+
+    if (!(await flushBatch())) {
+      return false;
+    }
+
+    // Refresh the armed state so the next flush starts from the seeded revision.
+    await sync.enableSession(session.chatToken);
+
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -2,6 +2,7 @@ import { createUIMessageStreamResponse, generateId, isStepCount, toUIMessageStre
 import type { ActionFunctionArgs } from 'react-router';
 import { createChatUIMessageStream } from '~/lib/.server/api/chat-stream';
 import { toApiErrorResponse, toMissingCredentialError, toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
+import { ValidationError } from '~/lib/.server/api/errors';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import {
   REQUEST_LIMITS,
@@ -11,7 +12,6 @@ import {
   chatRequestSchema,
   parseBody,
 } from '~/lib/.server/api/schemas';
-import { ValidationError } from '~/lib/.server/api/errors';
 import { createAgentLoopTools } from '~/lib/.server/llm/agent-loop';
 import { createAgentStreamRecovery } from '~/lib/.server/llm/agent-stream';
 import { MAX_RESPONSE_SEGMENTS, MAX_TOKENS, type FileMap } from '~/lib/.server/llm/constants';
@@ -22,6 +22,9 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage, parseOpenAILikePrices } from '~/lib/.server/llm/utils';
+import { isValidChatToken } from '~/lib/.server/session/paths';
+import { getSessionStore, isSessionStoreEnabled } from '~/lib/.server/session/store';
+import { appendSessionSummary } from '~/lib/.server/session/summary';
 import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
@@ -41,6 +44,58 @@ const logger = createScopedLogger('api.chat');
 export const action = withSecurity(chatAction, {
   allowedMethods: ['POST'],
 });
+
+/**
+ * Resolves the server session for a chat request (CHANGE_PLAN layer 2).
+ *
+ * Returns the stored file map (contents known to the session) and the running
+ * summary when the session exists and has context; `undefined` makes the
+ * request fall back to the legacy full-payload path. Session tokens are never
+ * logged.
+ */
+async function resolveChatSession(
+  env: Partial<Record<string, unknown>> | undefined,
+  sessionToken: unknown,
+): Promise<{ files: FileMap; summary: string | undefined; token: string } | undefined> {
+  if (!isSessionStoreEnabled(env) || !isValidChatToken(sessionToken)) {
+    return undefined;
+  }
+
+  const token = sessionToken as string;
+
+  try {
+    const store = getSessionStore(env);
+    const revision = await store.getRevision(token);
+
+    if (revision === undefined) {
+      return undefined;
+    }
+
+    const manifest = await store.getManifest(token);
+
+    if (!manifest || manifest.entries.length === 0) {
+      return undefined;
+    }
+
+    const files: FileMap = {};
+
+    for (const entry of manifest.entries) {
+      const file = await store.getFile(token, entry.path);
+
+      if (file) {
+        files[entry.path] = { type: 'file', content: file.content, isBinary: file.isBinary };
+      }
+    }
+
+    const summary = await store.getSummary(token);
+
+    return { files, summary, token };
+  } catch (error) {
+    logger.warn('Session context unavailable; falling back to the legacy chat path', error);
+
+    return undefined;
+  }
+}
 
 async function chatAction({ context, request }: ActionFunctionArgs) {
   /*
@@ -64,23 +119,34 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     return toApiErrorResponse(error);
   }
 
-  const {
-    promptId,
-    contextOptimization,
-    supabase,
-    chatMode,
-    agentMode,
-    maxLLMSteps,
-    webSearchEnabled = true,
-    connectorEnabled,
-  } = body;
+  let { contextOptimization } = body;
+
+  const { promptId, supabase, chatMode, agentMode, maxLLMSteps, webSearchEnabled = true, connectorEnabled } = body;
 
   const messages = asMessages(body.messages);
   const starterBuild = chatMode === 'build' ? getStarterBuildProgress(messages) : getStarterBuildProgress([]);
   const agentLoopEnabled = chatMode === 'build' && (agentMode || starterBuild.status !== 'inactive');
   const agentProgress = getAgentLoopProgress(messages, agentLoopEnabled);
-  const files = asFileMap(body.files);
+
+  let files = asFileMap(body.files);
+
   const designScheme = asDesignScheme(body.designScheme);
+
+  /*
+   * Session branch (CHANGE_PLAN layer 2): when the chat has a server session,
+   * the file context and the running summary come from the store — the client
+   * sends no project files at all and only a short recent history. An empty or
+   * unreachable session silently falls back to the legacy path.
+   */
+  const session = await resolveChatSession(
+    context.cloudflare?.env as unknown as Partial<Record<string, unknown>> | undefined,
+    body.sessionToken,
+  );
+
+  if (session) {
+    files = session.files;
+    logger.debug(`Session context: ${Object.keys(session.files).length} files, summary: ${Boolean(session.summary)}`);
+  }
 
   const cookieHeader = request.headers.get('Cookie');
   const apiKeys = getApiKeysFromCookie(cookieHeader);
@@ -151,7 +217,17 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
         const messageSliceId = getRecentChatStart(processedMessages);
 
-        if (
+        if (session) {
+          /*
+           * The store already holds the curated file set and the running
+           * summary; the expensive select-context/summary passes are skipped.
+           * Forcing contextOptimization wires the summary into the system
+           * prompt through the regular context-optimization path.
+           */
+          filteredFiles = session.files;
+          summary = session.summary;
+          contextOptimization = true;
+        } else if (
           shouldOptimizeRequestContext({
             enabled: contextOptimization,
             agentLoopEnabled,
@@ -392,6 +468,31 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
             if (finishReason === 'error') {
               return;
+            }
+
+            if (session && finishReason === 'stop' && content) {
+              /*
+               * Append the finished exchange to the running summary (CHANGE_PLAN
+               * phase 3). The next request then builds its prompt from the store
+               * without the full history.
+               */
+              try {
+                const lastUserText = getMessageText(
+                  [...processedMessages].reverse().find((message) => message.role === 'user') ?? {
+                    role: 'user',
+                    parts: [],
+                  },
+                );
+
+                await appendSessionSummary(
+                  getSessionStore(context.cloudflare?.env as unknown as Partial<Record<string, unknown>>),
+                  session.token,
+                  lastUserText,
+                  content,
+                );
+              } catch (error) {
+                logger.warn('Session summary update failed', error);
+              }
             }
 
             if (finishReason !== 'length') {
