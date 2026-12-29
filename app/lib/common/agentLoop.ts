@@ -52,6 +52,15 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
           .replace(/\[(?:Model|Provider):[^\]]*\]/g, '')
           .trim()
       : '';
+  /*
+   * Informational or casual messages are not build tasks: the agent loop stays
+   * inactive and the model answers directly instead of being forced into the
+   * plan/tool machinery (a bare "hello" must not spin up project inspection).
+   */
+  const casual =
+    /^(?:hi+|hey+|hello+|yo|hallo+|hiya|sup|привет|прив|здравствуй|здрасти|ку|спасибо|спс|thanks|thank you|danke|guten\s+(?:morgen|tag|abend))\s*[!.?…]*$/i.test(
+      text,
+    );
   const informational =
     /^(?:(?:please|can you|could you)\s+)*(?:explain|tell me|what|where|when|why|how|which|who|find|search|research)\b/i.test(
       text,
@@ -232,7 +241,7 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
   }
 
   const tested = lastPassingTest > lastEdit && lastPassingTest > lastFailure && lastPassingTest >= 0;
-  const active = enabled && userIndex >= 0 && !informational;
+  const active = enabled && userIndex >= 0 && !informational && !casual;
   const ran = (lastRun > lastEdit && lastRun >= 0) || previewReady;
 
   const completed =
