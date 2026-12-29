@@ -82,21 +82,29 @@ export function createFilesContext(files: FileMap, useRelativePath?: boolean) {
     .map((path) => {
       const dirent = files[path];
 
-      if (!dirent || dirent.type == 'folder' || dirent.isBinary) {
-        // Binary contents are base64 noise for a text model — never inline them.
+      if (!dirent || dirent.type == 'folder') {
         return '';
       }
-
-      const codeWithLinesNumbers = dirent.content
-        .split('\n')
-        // .map((v, i) => `${i + 1}|${v}`)
-        .join('\n');
 
       let filePath = path;
 
       if (useRelativePath) {
         filePath = path.replace('/home/project/', '');
       }
+
+      if (dirent.isBinary) {
+        /*
+         * Binary contents are base64 noise for a text model — never inline
+         * them. The path is still listed so the model can reference the file
+         * (image sources, font URLs, …) in generated code.
+         */
+        return `<boltAction type="file" filePath="${filePath}" binary="true">[binary file — contents not inlined]</boltAction>`;
+      }
+
+      const codeWithLinesNumbers = dirent.content
+        .split('\n')
+        // .map((v, i) => `${i + 1}|${v}`)
+        .join('\n');
 
       return `<boltAction type="file" filePath="${filePath}">${codeWithLinesNumbers}</boltAction>`;
     });

@@ -185,7 +185,7 @@ describe('createFilesContext', () => {
     expect(context).not.toContain('vendor');
   });
 
-  it('never inlines binary contents (base64 images are prompt noise)', () => {
+  it('lists binary files by path without inlining their contents', () => {
     const context = createFilesContext({
       [`${WORK_DIR}/public/images/logo.webp`]: {
         type: 'file',
@@ -196,6 +196,7 @@ describe('createFilesContext', () => {
     });
 
     expect(context).toContain('src/App.tsx');
+    expect(context).toContain('filePath="/home/project/public/images/logo.webp" binary="true"');
     expect(context).not.toContain('iVBORw0KGgo');
   });
 });
