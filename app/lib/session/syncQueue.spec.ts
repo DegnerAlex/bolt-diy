@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SessionSync, type SyncTransport } from './syncQueue';
-import type { FileDelta, ManifestEntry } from '~/lib/.server/session/store';
+import type { FileDelta, FileUpsert, ManifestEntry } from '~/lib/.server/session/store';
 
 function entry(path: string, hash: string, isBinary = false): ManifestEntry {
   return { path, hash, size: hash.length, isBinary };
@@ -20,9 +20,10 @@ const CONTENTS: Record<string, string> = {
   '/home/project/b.ts': 'b',
 };
 
-function createSync(transport: SyncTransport) {
+function createSync(transport: SyncTransport, pointUpload?: (upsert: FileUpsert) => Promise<boolean>) {
   const sync = new SessionSync({
     transport,
+    pointUpload,
     async buildLocalManifest() {
       return Object.entries(CONTENTS).map(([path, content]) => ({
         path,
@@ -99,6 +100,72 @@ describe('SessionSync', () => {
     expect(await sync.flush()).toBe(true);
     expect(transport.sync).toHaveBeenCalledTimes(3);
     expect(sync.pendingCount).toBe(0);
+  });
+
+  it('bounds batches by bytes so a burst of large files streams in parts', async () => {
+    const transport = createTransport({ sync: vi.fn(async (token: string, base: number) => base + 1) });
+    const sync = createSync(transport);
+
+    await sync.enableSession('t'.repeat(64));
+
+    // 20 files of ~700 KB each: ~14 MB total — one batch would 413.
+    for (let index = 0; index < 20; index++) {
+      sync.queueUpsert({ path: `/home/project/big${index}.ts`, content: 'x'.repeat(700_000), isBinary: false });
+    }
+
+    expect(await sync.flush()).toBe(true);
+
+    const calls = vi.mocked(transport.sync).mock.calls;
+
+    const batchBytes = calls.map(([, , delta]) =>
+      delta.upserted.reduce((sum, upsert) => sum + upsert.content.length, 0),
+    );
+
+    expect(calls.length).toBeGreaterThan(1);
+    expect(batchBytes.every((bytes) => bytes <= 6 * 1024 * 1024)).toBe(true);
+    expect(sync.pendingCount).toBe(0);
+  });
+
+  it('routes oversized files through the point upload instead of the sync batch', async () => {
+    const transport = createTransport({ sync: vi.fn(async (token: string, base: number) => base + 1) });
+    const pointUpload = vi.fn(async () => true);
+    const sync = createSync(transport, pointUpload);
+
+    await sync.enableSession('t'.repeat(64));
+    sync.queueUpsert({ path: '/home/project/huge.bin', content: 'b'.repeat(3_000_000), isBinary: true });
+
+    expect(await sync.flush()).toBe(true);
+
+    expect(transport.sync).not.toHaveBeenCalled();
+    expect(pointUpload).toHaveBeenCalledWith({
+      path: '/home/project/huge.bin',
+      content: 'b'.repeat(3_000_000),
+      isBinary: true,
+    });
+    expect(sync.pendingCount).toBe(0);
+  });
+
+  it('keeps an oversized file pending when the point upload fails', async () => {
+    const transport = createTransport();
+    const pointUpload = vi.fn(async () => false);
+    const sync = createSync(transport, pointUpload);
+
+    await sync.enableSession('t'.repeat(64));
+    sync.queueUpsert({ path: '/home/project/huge.bin', content: 'b'.repeat(3_000_000), isBinary: true });
+
+    expect(await sync.flush()).toBe(false);
+    expect(sync.pendingCount).toBe(1);
+  });
+
+  it('reports failure for an oversized file when no point upload is wired', async () => {
+    const transport = createTransport();
+    const sync = createSync(transport);
+
+    await sync.enableSession('t'.repeat(64));
+    sync.queueUpsert({ path: '/home/project/huge.bin', content: 'b'.repeat(3_000_000), isBinary: true });
+
+    expect(await sync.flush()).toBe(false);
+    expect(transport.sync).not.toHaveBeenCalled();
   });
 
   it('reconciles by manifest hashes after a resync and re-sends only the divergence', async () => {

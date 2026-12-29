@@ -155,6 +155,29 @@ const sync = new SessionSync({
 
     return entry?.type === 'file' && entry.isBinary === isBinary ? entry.content : undefined;
   },
+
+  /*
+   * Files above the sync batch's per-file cap go as raw bytes through the
+   * point PUT route — no base64 inflation, no 16 MB JSON batch.
+   */
+  async pointUpload(upsert) {
+    const token = sync.state?.chatToken;
+
+    if (!token) {
+      return false;
+    }
+
+    const response = await fetch(`/api/sessions/${token}/files${upsert.path}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': upsert.isBinary ? 'application/octet-stream' : 'text/plain; charset=utf-8',
+        'x-bolt-binary': upsert.isBinary ? '1' : '0',
+      },
+      body: upsert.isBinary ? Buffer.from(upsert.content, 'base64') : upsert.content,
+    });
+
+    return response.ok;
+  },
 });
 
 /*

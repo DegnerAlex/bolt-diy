@@ -32,11 +32,34 @@ export interface SyncDeps {
 
   /** Latest content for a path, or `undefined` when it is gone from the project. */
   resolveContent(path: string, isBinary: boolean): string | undefined;
+
+  /**
+   * Point upload for files too large for a sync batch (>2 MB): raw bytes via
+   * `PUT /files/:path`. Returning false keeps the file pending.
+   */
+  pointUpload?(upsert: FileUpsert): Promise<boolean>;
 }
 
 /** Server batch limits (`api.sessions.$token.sync.ts`). */
 const MAX_BATCH_UPSERTS = 200;
 const MAX_BATCH_DELETES = 200;
+
+/**
+ * Sync batches are JSON bodies; the server reads them under a 16 MB budget
+ * and deployment ingress layers may cap lower. Bound batch bodies by bytes so
+ * a burst of large files streams as several requests instead of one oversized
+ * one that would 413 and retry forever.
+ */
+const MAX_BATCH_BYTES = 6 * 1024 * 1024;
+
+/** Files above the sync route's per-file cap go through the point upload. */
+const MAX_SYNC_FILE_BYTES = 2 * 1024 * 1024;
+
+const utf8Encoder = new TextEncoder();
+
+function upsertByteSize(upsert: FileUpsert): number {
+  return upsert.isBinary ? Math.ceil((upsert.content.length * 3) / 4) : utf8Encoder.encode(upsert.content).byteLength;
+}
 
 export interface FlushOptions {
   /** Give up (keeping items pending) after this many milliseconds. */
@@ -141,7 +164,11 @@ export class SessionSync {
       const batch = this.#takeBatch();
 
       if (!batch) {
-        return true;
+        /*
+         * Nothing left that fits a batch: the remainder (if any) is oversized
+         * files that must go through the point upload.
+         */
+        return this.#pointUploadPending(startedAt, options);
       }
 
       const synced = await this.#sendBatch(batch, maxAttempts);
@@ -154,15 +181,79 @@ export class SessionSync {
     return false;
   }
 
+  async #pointUploadPending(startedAt: number, options: FlushOptions): Promise<boolean> {
+    const maxAttempts = options.maxAttempts ?? 2;
+
+    for (;;) {
+      if (this.#pendingUpserts.size === 0) {
+        return this.#pendingDeletes.size === 0;
+      }
+
+      if (options.maxMs !== undefined && Date.now() - startedAt > options.maxMs) {
+        return false;
+      }
+
+      const oversize = [...this.#pendingUpserts.values()].find(
+        (upsert) => upsertByteSize(upsert) > MAX_SYNC_FILE_BYTES,
+      );
+
+      if (!oversize) {
+        return this.#pendingDeletes.size === 0;
+      }
+
+      if (!this.#deps.pointUpload) {
+        return false; // cannot deliver a >2 MB file without the point upload
+      }
+
+      let uploaded = false;
+
+      for (let attempt = 1; attempt <= maxAttempts && !uploaded; attempt++) {
+        try {
+          uploaded = await this.#deps.pointUpload(oversize);
+        } catch {
+          uploaded = false;
+        }
+
+        if (!uploaded && attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+        }
+      }
+
+      if (!uploaded) {
+        return false;
+      }
+
+      this.#pendingUpserts.delete(oversize.path);
+    }
+  }
+
   #takeBatch(): FileDelta | undefined {
     const upserted: FileUpsert[] = [];
+
+    let batchBytes = 0;
 
     for (const [path, upsert] of this.#pendingUpserts) {
       if (upserted.length >= MAX_BATCH_UPSERTS) {
         break;
       }
 
+      /*
+       * Files above the sync route's per-file cap would be rejected with every
+       * attempt; leave them pending for the point upload in `flush` instead of
+       * poisoning the batch with an item that can never be accepted.
+       */
+      if (upsertByteSize(upsert) > MAX_SYNC_FILE_BYTES) {
+        continue;
+      }
+
+      const size = upsertByteSize(upsert);
+
+      if (upserted.length > 0 && batchBytes + size > MAX_BATCH_BYTES) {
+        break;
+      }
+
       upserted.push(upsert);
+      batchBytes += size;
       this.#pendingUpserts.delete(path);
     }
 
