@@ -1,4 +1,4 @@
-import { buildLocalManifest, selectContextUploads } from './manifest';
+import { buildLocalManifest, hashContent, selectContextUploads } from './manifest';
 import { SessionSync } from './syncQueue';
 import type { FileDelta, FileUpsert, ManifestEntry } from '~/lib/.server/session/store';
 import { generateChatToken, isValidChatToken } from '~/lib/session/tokens';
@@ -200,8 +200,20 @@ const sync = new SessionSync({
  */
 const dirtyPaths = new Map<string, 'upsert' | 'delete'>();
 
+/*
+ * Hashes the server has already seen for this chat (the seed manifest plus
+ * every successfully synced upsert). Mounting or cloning a project fires a
+ * watch event per file; without this gate the first barrier after a clone
+ * re-uploads the whole repository even though the server holds identical
+ * contents.
+ */
+let serverKnownHashes: Map<string, string> | undefined;
+
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let flushing: Promise<boolean> | undefined;
+
+/** Hashes queued for upload but not yet confirmed by a successful flush. */
+const pendingHashes = new Map<string, string>();
 
 function markDirty(path: string, kind: 'upsert' | 'delete') {
   if (!sync.state) {
@@ -229,30 +241,60 @@ function scheduleIdleFlush() {
   }, IDLE_FLUSH_DELAY_MS);
 }
 
-function drainDirty(): FileDelta {
+async function drainDirty(): Promise<{ delta: FileDelta; confirmedHashes: Map<string, string> }> {
   const files = workbenchStore.files.get();
   const upserted: FileUpsert[] = [];
   const deleted: string[] = [];
+  const confirmedHashes = new Map<string, string>();
 
-  for (const [path, kind] of dirtyPaths) {
-    const entry = files[path];
-
-    if (kind === 'delete' || entry?.type !== 'file' || entry.content.length === 0) {
-      deleted.push(path);
-      continue;
-    }
-
-    upserted.push({ path, content: entry.content, isBinary: entry.isBinary });
-  }
-
+  const paths = [...dirtyPaths.keys()];
   dirtyPaths.clear();
 
-  return { upserted, deleted };
+  await Promise.all(
+    paths.map(async (path) => {
+      const kind = dirtyKindFor(path, files);
+
+      if (kind === 'delete') {
+        deleted.push(path);
+
+        return;
+      }
+
+      const entry = files[path];
+
+      if (entry?.type !== 'file' || entry.content.length === 0) {
+        return;
+      }
+
+      const hash = await hashContent(entry.content, entry.isBinary);
+
+      if (serverKnownHashes?.get(path) === hash) {
+        return; // identical contents are already on the server
+      }
+
+      confirmedHashes.set(path, hash);
+      upserted.push({ path, content: entry.content, isBinary: entry.isBinary });
+    }),
+  );
+
+  return { delta: { upserted, deleted }, confirmedHashes };
+}
+
+function dirtyKindFor(path: string, files: FileMap): 'upsert' | 'delete' {
+  const entry = files[path];
+
+  if (entry?.type !== 'file' || entry.content.length === 0) {
+    return 'delete';
+  }
+
+  return 'upsert';
 }
 
 /** Arms the sync for the given chat. Call on every chat switch / first load. */
 export async function initChatSessionSync(chatId: string): Promise<void> {
   dirtyPaths.clear();
+  serverKnownHashes = undefined;
+  pendingHashes.clear();
 
   try {
     await sync.enableSession(tokenForChat(chatId));
@@ -295,6 +337,14 @@ export async function seedChatSession(files: FileMap): Promise<boolean> {
      * recovery are all inherited from the queue.
      */
     await fetchTransport.putManifest(session.chatToken, entries);
+
+    /*
+     * The server now knows every path+hash of this project: the watcher will
+     * fire an event per file once the container mounts/clones it, and the
+     * hash gate lets the barrier skip files whose contents are already there.
+     */
+    serverKnownHashes = new Map(entries.map((entry) => [entry.path, entry.hash]));
+    pendingHashes.clear();
 
     /*
      * The manifest batches bumped the server revision; refresh before queueing
@@ -344,13 +394,15 @@ export async function flushSessionSync(): Promise<boolean> {
 
   for (;;) {
     if (dirtyPaths.size > 0) {
-      const delta = drainDirty();
+      const { delta, confirmedHashes } = await drainDirty();
 
       for (const upsert of delta.upserted) {
+        pendingHashes.set(upsert.path, confirmedHashes.get(upsert.path)!);
         sync.queueUpsert(upsert);
       }
 
       for (const path of delta.deleted) {
+        pendingHashes.delete(path);
         sync.queueDelete(path);
       }
     }
@@ -382,7 +434,26 @@ export async function flushSessionSync(): Promise<boolean> {
     if (!(await inFlight)) {
       return false;
     }
+
+    // Everything queued reached the server: remember what it now holds.
+    confirmPendingHashes();
   }
+}
+
+/**
+ * Moves the hashes of successfully synced upserts into the known set, so the
+ * next barrier skips files whose contents are already on the server.
+ */
+function confirmPendingHashes(): void {
+  if (!serverKnownHashes) {
+    serverKnownHashes = new Map();
+  }
+
+  for (const [path, hash] of pendingHashes) {
+    serverKnownHashes.set(path, hash);
+  }
+
+  pendingHashes.clear();
 }
 
 // The watcher subscription is set up once by `startChatSessionSync`.

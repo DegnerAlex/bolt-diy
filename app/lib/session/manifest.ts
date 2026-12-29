@@ -56,7 +56,9 @@ export async function buildLocalManifest(files: FileMap): Promise<ManifestEntry[
  * smallest first (the same selection rule the server's prompt builder applies
  * to the stored contents). Everything else stays a manifest-only row.
  */
-export function selectContextUploads(files: FileMap): Record<string, { type: 'file'; content: string; isBinary: false }> {
+export function selectContextUploads(
+  files: FileMap,
+): Record<string, { type: 'file'; content: string; isBinary: false }> {
   const candidates = Object.entries(files)
     .filter(
       (entry): entry is [string, { type: 'file'; content: string; isBinary: false }] =>
