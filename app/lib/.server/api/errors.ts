@@ -260,6 +260,15 @@ export function toSafeStreamErrorMessage(error: unknown): string {
     return 'Custom error: Invalid or missing API key. Please check your API key configuration.';
   }
 
+  /*
+   * Provider instances throw before any HTTP call when neither the cookie
+   * nor the deployment environment carries a key ("Missing configuration for
+   * X provider") — it must not fall through to the generic catch-all.
+   */
+  if (providerMessage.includes('Missing configuration') || providerMessage.includes('not configured')) {
+    return 'Custom error: Invalid or missing API key. Please check your API key configuration.';
+  }
+
   if (providerMessage.includes('token') && providerMessage.includes('limit')) {
     return 'Custom error: Token limit exceeded. The conversation is too long for the selected model. Try using a model with larger context window or start a new conversation.';
   }
@@ -277,12 +286,9 @@ export function toSafeStreamErrorMessage(error: unknown): string {
   }
 
   /*
-   * The unmapped catch-all. The client gets a fixed message, but the runtime
-   * log keeps the real provider reason — otherwise a deployment where the
-   * provider behaves unexpectedly is undiagnosable.
+   * The catch-all. The client gets a fixed message; the structured streaming
+   * log above (type/status/reason/cause, no provider text) is the diagnostic.
    */
-  logger.error(`Unmapped provider stream error: ${providerMessage.slice(0, 500)}`);
-
   return 'Custom error: The AI provider request failed. Check your provider settings and try again.';
 }
 
@@ -313,9 +319,12 @@ export function toSafeTextStream(stream: ReadableStream<string>): ReadableStream
         controller.enqueue(encoder.encode(value));
       } catch (error) {
         failed = true;
-        logger.error(
-          `Streaming provider error: ${error instanceof Error ? error.message : String(error).slice(0, 300)}`,
-        );
+
+        /*
+         * Keep the reason out of the log: stream errors can carry provider
+         * text. The typed classification is enough for diagnosis.
+         */
+        logger.error(`Streaming provider error (type=${getStreamErrorType(error, 'UnknownError')})`);
         reader.releaseLock();
         controller.enqueue(
           encoder.encode('Custom error: The AI provider request failed. Check your provider settings and try again.'),
