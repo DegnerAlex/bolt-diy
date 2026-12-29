@@ -1,6 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-
 import { createOpenAI } from '@ai-sdk/openai';
+import { describe, expect, it, vi } from 'vitest';
 
 import OpenCodeGoProvider from './opencode-go';
 import { resetModelsCatalogCache } from '~/lib/.server/llm/models-catalog';
