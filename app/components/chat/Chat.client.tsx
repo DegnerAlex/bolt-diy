@@ -25,6 +25,7 @@ import { description, useChatHistory } from '~/lib/persistence';
 import { createMessage, getMessageParts, getMessageText, getToolName } from '~/lib/persistence/messageMigration';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { PluginManifest } from '~/lib/plugins/schema';
+import { setSessionSyncStatusListener } from '~/lib/session/sync';
 import { flushSessionSync, getChatSessionToken, initChatSessionSync, startChatSessionSync } from '~/lib/session/sync';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
@@ -330,9 +331,10 @@ export const ChatImpl = memo(
           prepareSendMessagesRequest: async ({ body, messages, id, trigger, messageId }) => {
             /*
              * The barrier is here instead of sendChatMessage: the optimistic
-             * message is already rendered while the pending file deltas sync.
+             * message is already rendered while the pending file deltas sync —
+             * with a visible "Syncing project files…" indicator in the chat.
              */
-            await flushSessionSync();
+            await flushSessionSync({ announce: true });
 
             const sessionToken = getChatSessionToken();
             const baseBody = { ...body, id, trigger, messageId };
@@ -464,9 +466,27 @@ export const ChatImpl = memo(
       [sendMessageRaw],
     );
 
-    // Watcher wiring and the per-chat session arm are idempotent.
+    // Watcher wiring, the per-chat session arm and the barrier indicator are idempotent.
     useEffect(() => {
       startChatSessionSync();
+      setSessionSyncStatusListener((active) => {
+        setProgressAnnotations((previous) =>
+          active
+            ? [
+                ...previous.filter((item) => item.label !== 'sync'),
+                {
+                  type: 'progress',
+                  label: 'sync',
+                  status: 'in-progress',
+                  order: -1,
+                  message: 'Syncing project files…',
+                } as ProgressAnnotation,
+              ]
+            : previous.filter((item) => item.label !== 'sync'),
+        );
+      });
+
+      return () => setSessionSyncStatusListener(undefined);
     }, []);
 
     useEffect(() => {

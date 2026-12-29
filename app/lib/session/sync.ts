@@ -215,6 +215,13 @@ let flushing: Promise<boolean> | undefined;
 /** Hashes queued for upload but not yet confirmed by a successful flush. */
 const pendingHashes = new Map<string, string>();
 
+let syncStatusListener: ((active: boolean) => void) | undefined;
+
+/** Subscribes a UI indicator for the blocking sync barrier (chat send). */
+export function setSessionSyncStatusListener(listener: ((active: boolean) => void) | undefined): void {
+  syncStatusListener = listener;
+}
+
 function markDirty(path: string, kind: 'upsert' | 'delete') {
   if (!sync.state) {
     /*
@@ -383,8 +390,28 @@ export function scheduleSessionSyncOnPageHide(): () => void {
   return () => window.removeEventListener('pagehide', handler);
 }
 
-/** The chat barrier: flush everything before a message is sent. Never throws. */
-export async function flushSessionSync(): Promise<boolean> {
+/**
+ * The chat barrier: flush everything before a message is sent. Never throws.
+ * `announce` drives a UI indicator (chat progress) while the barrier blocks
+ * the message — background/idle flushes stay silent.
+ */
+export async function flushSessionSync(options: { announce?: boolean } = {}): Promise<boolean> {
+  const announce = options.announce === true ? syncStatusListener : undefined;
+
+  if (!announce) {
+    return runFlush();
+  }
+
+  announce(true);
+
+  try {
+    return await runFlush();
+  } finally {
+    announce(false);
+  }
+}
+
+async function runFlush(): Promise<boolean> {
   if (!sync.state) {
     return false;
   }
