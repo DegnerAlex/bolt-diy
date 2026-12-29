@@ -94,6 +94,69 @@ describe('agent plan and completion tools', () => {
     });
   });
 
+  it('disables tools once the same call repeats three times', async () => {
+    const loop = createAgentLoopTools([user], true, true);
+
+    const repeatedCall = {
+      toolName: 'project_read_file',
+      toolCallId: 'r1',
+      input: { path: 'src/App.tsx', numbered: true },
+    };
+
+    const steps = [
+      {
+        toolCalls: [repeatedCall],
+        toolResults: [
+          { toolCallId: 'r1', output: { path: 'src/App.tsx', lines: [], lineCount: 1, revision: 'rev-1' } },
+        ],
+      },
+      {
+        toolCalls: [{ ...repeatedCall, toolCallId: 'r2' }],
+        toolResults: [
+          { toolCallId: 'r2', output: { path: 'src/App.tsx', lines: [], lineCount: 1, revision: 'rev-1' } },
+        ],
+      },
+      {
+        toolCalls: [{ ...repeatedCall, toolCallId: 'r3' }],
+        toolResults: [
+          { toolCallId: 'r3', output: { path: 'src/App.tsx', lines: [], lineCount: 1, revision: 'rev-1' } },
+        ],
+      },
+    ];
+
+    const decision = loop.prepareStep({ steps, initialInstructions: 'Base system prompt' });
+
+    expect(decision.toolChoice).toBe('none');
+
+    const guidance =
+      typeof decision.instructions === 'string' ? decision.instructions : JSON.stringify(decision.instructions);
+
+    expect(guidance).toContain('project_read_file');
+    expect(guidance).toContain('3 times');
+  });
+
+  it('keeps tools available while the calls differ', async () => {
+    const loop = createAgentLoopTools([user], true, true);
+
+    const steps = [1, 2].map((index) => ({
+      toolCalls: [
+        {
+          toolName: 'project_read_file',
+          toolCallId: `r${index}`,
+          input: { path: `src/f${index}.tsx`, numbered: true },
+        },
+      ],
+      toolResults: [
+        {
+          toolCallId: `r${index}`,
+          output: { path: `src/f${index}.tsx`, lines: [], lineCount: 1, revision: `rev-${index}` },
+        },
+      ],
+    }));
+
+    expect(loop.prepareStep({ steps }).toolChoice).not.toBe('none');
+  });
+
   it.each([
     {
       description: 'assigns stable IDs to plain-text criteria',

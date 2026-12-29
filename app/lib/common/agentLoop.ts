@@ -52,6 +52,7 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
           .replace(/\[(?:Model|Provider):[^\]]*\]/g, '')
           .trim()
       : '';
+
   /*
    * Informational or casual messages are not build tasks: the agent loop stays
    * inactive and the model answers directly instead of being forced into the

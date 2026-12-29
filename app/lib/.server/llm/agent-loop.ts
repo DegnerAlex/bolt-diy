@@ -141,8 +141,28 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
 
       const progress = getAgentLoopProgress(currentMessages, enabled);
 
+      /*
+       * Loop breaker: models occasionally repeat the same tool call with the
+       * same arguments (a bare file was read 24 times in a row), burning the
+       * whole step budget at seconds per call. Once a call signature repeats
+       * three times, tools are disabled for this step so the model acts on
+       * what it has or answers the user instead.
+       */
+      const recentCalls = steps.flatMap((step) => step.toolCalls);
+      const lastCall = recentCalls.at(-1);
+      const repeatKey = lastCall ? JSON.stringify([lastCall.toolName, lastCall.input]) : undefined;
+
+      const repeats = repeatKey
+        ? recentCalls.filter((call) => JSON.stringify([call.toolName, call.input]) === repeatKey).length
+        : 0;
+
+      const loopBreak = repeats >= 3;
+
       const guidance = [
         getAgentLoopInstructions(progress),
+        loopBreak
+          ? `You already called ${lastCall?.toolName} with identical arguments ${repeats} times and the result did not change. Do not call it again. Act on the results you already have, fix the underlying problem, or explain the blocker to the user in plain text.`
+          : '',
         progress.status === 'pending'
           ? 'Use the supplied tools interface to make actual tool calls. Never print tool-call JSON or a promise to act in place of calling a tool. Follow each tool input schema exactly.'
           : '',
@@ -164,6 +184,10 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
             };
 
       if (['blocked', 'limited', 'ready'].includes(progress.status)) {
+        return { ...instructions, toolChoice: 'none' as const };
+      }
+
+      if (loopBreak) {
         return { ...instructions, toolChoice: 'none' as const };
       }
 
