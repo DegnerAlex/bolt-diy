@@ -402,6 +402,10 @@ export function scheduleSessionSyncOnPageHide(): () => void {
  * the message — background/idle flushes stay silent.
  */
 export async function flushSessionSync(options: { announce?: boolean } = {}): Promise<boolean> {
+  if (!sync.state) {
+    return false;
+  }
+
   const announce = options.announce === true ? syncStatusListener : undefined;
 
   if (!announce) {

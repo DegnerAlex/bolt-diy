@@ -58,6 +58,15 @@ function compactMessage(message: UIMessage): UIMessage {
     compacted.push({ type: 'text', text: replacement } as UIMessage['parts'][number]);
   }
 
+  /*
+   * A message can compact to nothing (e.g. it held only older reasoning) — an
+   * empty parts array risks provider 400s on the model conversion, so the
+   * message keeps a minimal marker instead.
+   */
+  if (compacted.length === 0) {
+    compacted.push({ type: 'text', text: '[earlier step omitted]' } as UIMessage['parts'][number]);
+  }
+
   return { ...message, parts: compacted };
 }
 

@@ -33,6 +33,16 @@ describe('compactToolHistory', () => {
     expect(part.text.length).toBeLessThan(200);
   });
 
+  it('keeps a marker when a message compacts to nothing', () => {
+    const reasoningOnly = message([{ type: 'reasoning', text: 'long reasoning' }]);
+    const fillers = Array.from({ length: 5 }, () => message([{ type: 'text', text: 'filler' }]));
+
+    const result = compactToolHistory([reasoningOnly, ...fillers]);
+    const parts = result[0].parts as Array<{ type: string; text?: string }>;
+
+    expect(parts.some((part) => part.text?.includes('earlier step omitted'))).toBe(true);
+  });
+
   it('drops older reasoning parts and marks attachments', () => {
     const mixed = message([
       { type: 'reasoning', text: 'long reasoning' },
