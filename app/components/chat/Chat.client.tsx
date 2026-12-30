@@ -396,7 +396,9 @@ export const ChatImpl = memo(
         /*
          * Blank starts have no manifest to inspect until the first code response
          * has landed. Add the detected setup actions in code when the model did
-         * not include its own install/start actions.
+         * not include its own install/start actions — and when the conversation
+         * does not already carry a Project Setup artifact (clone imports create
+         * one up front; re-adding it re-runs install and the dev server).
          */
         const hasNativeProjectTools = [...messagesRef.current, message].some((candidate) =>
           (getMessageParts(candidate) ?? []).some((part) => {
@@ -405,10 +407,15 @@ export const ChatImpl = memo(
           }),
         );
 
+        const hasExistingSetup = messagesRef.current.some((candidate) =>
+          getMessageText(candidate).includes('<boltArtifact id="project-setup"'),
+        );
+
         if (
           userMessages.length === 1 &&
           !agentMode &&
           !hasNativeProjectTools &&
+          !hasExistingSetup &&
           !/<boltAction\s+type=["'](?:shell|start)["']/.test(getMessageText(message))
         ) {
           void (async () => {
