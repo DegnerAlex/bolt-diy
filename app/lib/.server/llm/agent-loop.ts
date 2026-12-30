@@ -152,9 +152,22 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
       const lastCall = recentCalls.at(-1);
       const repeatKey = lastCall ? JSON.stringify([lastCall.toolName, lastCall.input]) : undefined;
 
-      const repeats = repeatKey
-        ? recentCalls.filter((call) => JSON.stringify([call.toolName, call.input]) === repeatKey).length
-        : 0;
+      /*
+       * Only *consecutive* repeats count: read → edit → read again with the
+       * same arguments is a legitimate re-read after a modification, while a
+       * bare loop fires the identical call back to back.
+       */
+      let repeats = 0;
+
+      for (let index = recentCalls.length - 1; index >= 0; index--) {
+        const call = recentCalls[index];
+
+        if (JSON.stringify([call.toolName, call.input]) !== repeatKey) {
+          break;
+        }
+
+        repeats += 1;
+      }
 
       const loopBreak = repeats >= 3;
 

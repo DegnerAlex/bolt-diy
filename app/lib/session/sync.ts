@@ -299,12 +299,22 @@ function dirtyKindFor(path: string, files: FileMap): 'upsert' | 'delete' {
 
 /** Arms the sync for the given chat. Call on every chat switch / first load. */
 export async function initChatSessionSync(chatId: string): Promise<void> {
-  dirtyPaths.clear();
-  serverKnownHashes = undefined;
-  pendingHashes.clear();
+  const token = tokenForChat(chatId);
+  const sameChat = sync.state?.chatToken === token;
+
+  /*
+   * Re-entering the same chat (route hand-off, re-navigation) must keep the
+   * known hashes and the queue: the server state has not changed. A different
+   * chat resets them — queued mutations and hashes belong to one chat.
+   */
+  if (!sameChat) {
+    dirtyPaths.clear();
+    serverKnownHashes = undefined;
+    pendingHashes.clear();
+  }
 
   try {
-    await sync.enableSession(tokenForChat(chatId));
+    await sync.enableSession(token);
   } catch {
     // unreachable session does not break the legacy path
   }
@@ -420,8 +430,11 @@ async function runFlush(): Promise<boolean> {
   const OVERALL_BUDGET_MS = CHAT_BARRIER_MS * 2;
 
   for (;;) {
+    let deletedPaths: string[] = [];
+
     if (dirtyPaths.size > 0) {
       const { delta, confirmedHashes } = await drainDirty();
+      deletedPaths = delta.deleted;
 
       for (const upsert of delta.upserted) {
         pendingHashes.set(upsert.path, confirmedHashes.get(upsert.path)!);
@@ -464,6 +477,15 @@ async function runFlush(): Promise<boolean> {
 
     // Everything queued reached the server: remember what it now holds.
     confirmPendingHashes();
+
+    /*
+     * Deletions were applied server-side too: forget the known hashes of the
+     * removed paths, so a later re-creation with identical contents uploads
+     * again instead of being skipped by the hash gate.
+     */
+    for (const path of deletedPaths) {
+      serverKnownHashes?.delete(path);
+    }
   }
 }
 

@@ -83,6 +83,11 @@ export async function validateProjectSource(
  * (`import { MapPin } …` twice, a default plus a named import of the same
  * name, …). Type-only imports are skipped: they share the type namespace and
  * coexist legally with value imports.
+ *
+ * Scan-based limitation: the regex reads raw source, so a file that *embeds*
+ * import statements inside strings or templates (a code generator) can produce
+ * a false positive — acceptable for generated app code, where that shape is
+ * rare and the failure message names the binding to remove.
  */
 function findDuplicateImportBinding(content: string): string | undefined {
   const seen = new Set<string>();
@@ -98,7 +103,11 @@ function findDuplicateImportBinding(content: string): string | undefined {
     if (match[3]) {
       for (const specifier of match[3].split(',')) {
         const name = specifier.trim().replace(/^type\s+/, '');
-        const binding = name.split(/\s+as\s+/).pop()?.trim();
+
+        const binding = name
+          .split(/\s+as\s+/)
+          .pop()
+          ?.trim();
 
         if (binding && /^[A-Za-z_$][\w$]*$/.test(binding)) {
           bindings.push(binding);
