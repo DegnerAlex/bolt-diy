@@ -398,10 +398,20 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         return;
       }
 
+      /*
+       * Import chats arm their first snapshot with `preserveMessagesOnRestore`
+       * so the conversation stays visible while the project remounts. Carrying
+       * the flag forward keeps that behavior for the chat's lifetime — without
+       * it, a reload after the first exchange archived the whole history,
+       * collapsed the chat into a restore notice and re-ran Project Setup.
+       */
+      const previous = await getCachedSnapshot(db, chatRecordId);
+
       const snapshot: Snapshot = {
         chatIndex: chatIdx,
         files,
         summary: chatSummary,
+        preserveMessagesOnRestore: previous?.preserveMessagesOnRestore,
       };
 
       // localStorage.setItem(`snapshot:${id}`, JSON.stringify(snapshot)); // Remove localStorage usage
