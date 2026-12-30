@@ -267,12 +267,8 @@ async function drainDirty(): Promise<{ delta: FileDelta; confirmedHashes: Map<st
         return;
       }
 
-      const entry = files[path];
-
-      if (entry?.type !== 'file' || entry.content.length === 0) {
-        return;
-      }
-
+      // kind 'upsert' guarantees a non-empty file entry.
+      const entry = files[path] as { type: 'file'; content: string; isBinary: boolean };
       const hash = await hashContent(entry.content, entry.isBinary);
 
       if (serverKnownHashes?.get(path) === hash) {

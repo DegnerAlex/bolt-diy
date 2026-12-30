@@ -361,7 +361,7 @@ export const ChatImpl = memo(
       messages,
       status,
       stop,
-      sendMessage: sendMessageRaw,
+      sendMessage: sendChatMessage,
       setMessages,
       error,
       addToolOutput,
@@ -461,10 +461,6 @@ export const ChatImpl = memo(
      * request), while the network POST waits for the pending file deltas to
      * reach the server. Best-effort — a sync failure never blocks the message.
      */
-    const sendChatMessage = useCallback(
-      async (...args: Parameters<typeof sendMessageRaw>) => sendMessageRaw(...args),
-      [sendMessageRaw],
-    );
 
     // Watcher wiring, the per-chat session arm and the barrier indicator are idempotent.
     useEffect(() => {
